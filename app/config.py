@@ -26,6 +26,10 @@ class Settings:
     scopes: str
 
     @property
+    def campfire_configured(self) -> bool:
+        return bool(self.client_id and self.client_secret)
+
+    @property
     def redirect_uri(self) -> str:
         return f"{self.base_url.rstrip('/')}/oauth/callback"
 
@@ -44,8 +48,10 @@ def load_settings() -> Settings:
     if not base_url:
         raise RuntimeError("Set APP_BASE_URL (Render sets RENDER_EXTERNAL_URL for you)")
     return Settings(
-        client_id=_require("CAMPFIRE_CLIENT_ID"),
-        client_secret=_require("CAMPFIRE_CLIENT_SECRET"),
+        # Optional at boot: the service must start (and pass Render's health check)
+        # before the Campfire app is registered, since registration needs its URL.
+        client_id=os.environ.get("CAMPFIRE_CLIENT_ID", "").strip(),
+        client_secret=os.environ.get("CAMPFIRE_CLIENT_SECRET", "").strip(),
         base_url=base_url,
         database_url=_require("DATABASE_URL"),
         admin_token=_require("ADMIN_TOKEN"),

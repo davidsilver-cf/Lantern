@@ -57,13 +57,22 @@ def require_admin(
         raise HTTPException(status_code=401, detail="Admin token required")
 
 
+def require_campfire_app() -> None:
+    if not app.state.settings.campfire_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Campfire app not configured: set CAMPFIRE_CLIENT_ID and CAMPFIRE_CLIENT_SECRET",
+        )
+
+
 @app.get("/healthz")
 def healthz() -> dict:
-    return {"ok": True}
+    return {"ok": True, "campfire_app_configured": app.state.settings.campfire_configured}
 
 
 @app.get("/oauth/connect", dependencies=[Depends(require_admin)])
 def connect() -> RedirectResponse:
+    require_campfire_app()
     with app.state.pool.connection() as conn:
         url = oauth.begin_authorization(conn, app.state.settings)
     return RedirectResponse(url, status_code=302)
@@ -77,6 +86,7 @@ def callback(
         raise HTTPException(status_code=400, detail=f"Campfire returned an error: {error}")
     if not code or not state:
         raise HTTPException(status_code=400, detail="Missing code or state")
+    require_campfire_app()
     try:
         with app.state.pool.connection() as conn:
             tenant_id, tenant_name = oauth.complete_authorization(
