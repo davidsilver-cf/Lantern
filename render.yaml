@@ -1,0 +1,34 @@
+databases:
+  - name: lantern-db
+    databaseName: lantern
+    user: lantern
+    postgresMajorVersion: "17"
+    plan: 0.1c-256mb
+
+services:
+  - type: web
+    runtime: python
+    name: lantern
+    region: oregon
+    plan: 0.5c-512mb
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: lantern-db
+          property: connectionString
+      # From Campfire > Settings > Apps after registering the app.
+      - key: CAMPFIRE_CLIENT_ID
+        sync: false
+      - key: CAMPFIRE_CLIENT_SECRET
+        sync: false
+      # Protects /oauth/connect and /oauth/status. Read it in the Render dashboard.
+      - key: ADMIN_TOKEN
+        generateValue: true
+      # Encrypts Campfire tokens at rest. Changing it orphans stored tokens (reconnect).
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true

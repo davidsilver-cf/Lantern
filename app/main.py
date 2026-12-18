@@ -1,0 +1,136 @@
+"""Lantern web service: connects the endowment engine to Campfire with OAuth.
+
+Routes
+  GET /healthz          Render health check
+  GET /oauth/connect    Admin only (?key=ADMIN_TOKEN): redirects to Campfire's consent screen
+  GET /oauth/callback   Campfire redirects here with ?code&state
+  GET /oauth/status     Admin only: connected workspaces, no secrets
+  GET /campfire/whoami  Admin only: calls Campfire with the stored token, to prove it works
+"""
+
+from __future__ import annotations
+
+import hmac
+from html import escape
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.responses import HTMLResponse, RedirectResponse
+from psycopg_pool import ConnectionPool
+
+from . import oauth
+from .campfire import CampfireClient
+from .config import WHOAMI_PATH, load_settings
+from .crypto import TokenCipher
+
+SCHEMA = (Path(__file__).parent / "schema.sql").read_text()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = load_settings()
+    pool = ConnectionPool(settings.database_url, min_size=1, max_size=5, open=True)
+    with pool.connection() as conn:
+        conn.execute(SCHEMA)
+    app.state.settings = settings
+    app.state.pool = pool
+    app.state.cipher = TokenCipher(settings.token_key)
+    app.state.http = httpx.Client(timeout=30)
+    try:
+        yield
+    finally:
+        app.state.http.close()
+        pool.close()
+
+
+app = FastAPI(title="Lantern", lifespan=lifespan)
+
+
+def require_admin(
+    key: str | None = Query(default=None),
+    x_admin_token: str | None = Header(default=None),
+) -> None:
+    supplied = key or x_admin_token or ""
+    if not hmac.compare_digest(supplied, app.state.settings.admin_token):
+        raise HTTPException(status_code=401, detail="Admin token required")
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"ok": True}
+
+
+@app.get("/oauth/connect", dependencies=[Depends(require_admin)])
+def connect() -> RedirectResponse:
+    with app.state.pool.connection() as conn:
+        url = oauth.begin_authorization(conn, app.state.settings)
+    return RedirectResponse(url, status_code=302)
+
+
+@app.get("/oauth/callback", response_class=HTMLResponse)
+def callback(
+    code: str | None = None, state: str | None = None, error: str | None = None
+) -> HTMLResponse:
+    if error:
+        raise HTTPException(status_code=400, detail=f"Campfire returned an error: {error}")
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Missing code or state")
+    try:
+        with app.state.pool.connection() as conn:
+            tenant_id, tenant_name = oauth.complete_authorization(
+                conn,
+                app.state.http,
+                app.state.settings,
+                app.state.cipher,
+                state=state,
+                code=code,
+            )
+    except oauth.OAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # tenant_name comes from Campfire; escape it before putting it in HTML.
+    return HTMLResponse(
+        f"<h1>Connected</h1><p>Lantern is connected to Campfire workspace "
+        f"<b>{escape(tenant_name)}</b> (id {tenant_id}). You can close this tab.</p>"
+    )
+
+
+@app.get("/oauth/status", dependencies=[Depends(require_admin)])
+def status() -> list[dict]:
+    with app.state.pool.connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT tenant_id, tenant_name, scopes, access_expires_at, refresh_expires_at,
+                   connected_at, refreshed_at, revoked_at, last_error
+            FROM campfire_connection ORDER BY connected_at
+            """
+        ).fetchall()
+    keys = [
+        "tenant_id", "tenant_name", "scopes", "access_expires_at", "refresh_expires_at",
+        "connected_at", "refreshed_at", "revoked_at", "last_error",
+    ]
+    return [dict(zip(keys, row)) for row in rows]
+
+
+def campfire_client(tenant_id: int) -> CampfireClient:
+    def provider(force: bool) -> str:
+        with app.state.pool.connection() as conn:
+            return oauth.get_access_token(
+                conn, app.state.http, app.state.settings, app.state.cipher, tenant_id,
+                force_refresh=force,
+            )
+
+    return CampfireClient(app.state.http, provider)
+
+
+@app.get("/campfire/whoami", dependencies=[Depends(require_admin)])
+def whoami(tenant_id: int) -> dict:
+    try:
+        resp = campfire_client(tenant_id).get(WHOAMI_PATH)
+    except oauth.ConnectionRevoked as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if resp.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"Campfire returned {resp.status_code}")
+    tenant = resp.json().get("tenant", {})
+    return {"tenant": {"id": tenant.get("id"), "name": tenant.get("name")}}
