@@ -59,6 +59,10 @@ Override with `CAMPFIRE_SCOPES` (space-separated).
 - The free Postgres database expires 30 days after it's created, and Render deletes it 14 days later unless it's upgraded. It has 1 GB and no backups, and a workspace can have only one.
 - When the database goes, the stored Campfire tokens go with it, so you reconnect through `/oauth/connect`. Upgrade the database (change `plan` in `render.yaml`) before keeping any engine data there.
 
+The Python version comes from `.python-version` (3.13). Render's `PYTHON_VERSION` variable would need a full version such as 3.13.5, so it isn't set.
+
+The service starts without the Campfire client ID and secret, so it can deploy before the app is registered; `/oauth/connect` answers 503 until both are set.
+
 `APP_BASE_URL` is optional; Render's `RENDER_EXTERNAL_URL` is used when it's unset.
 Set it if you put a custom domain in front, and register that callback URL instead.
 
