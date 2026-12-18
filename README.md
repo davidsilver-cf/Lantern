@@ -1,3 +1,64 @@
 # Lantern
 
-SuiteEndowment engine for Campfire.
+The SuiteEndowment engine for Campfire. It posts endowment Fund Journals to Campfire
+and keeps the computed state (units, daily balances, ownership, requests) in its own
+Postgres. This first piece is the OAuth connection: a small web service on Render that
+connects to a Campfire workspace and keeps a valid access token.
+
+## How the connection works
+
+1. An admin opens `/oauth/connect?key=<ADMIN_TOKEN>`. Lantern stores a PKCE verifier
+   under a random `state` and redirects to Campfire's consent screen.
+2. On the consent screen, pick the workspace (DS - Lantern for the demo) and approve.
+3. Campfire redirects to `/oauth/callback`. Lantern exchanges the code, asks Campfire
+   which workspace it got (`/users/api/get-user-permissions`), and saves the tokens,
+   encrypted, in `campfire_connection`, one row per workspace.
+4. Engine code calls Campfire through `CampfireClient`, which gets a token from the store.
+   Access tokens last 1 hour and are refreshed 5 minutes early.
+
+Campfire refresh tokens are single use, and reusing one revokes the whole connection.
+Refresh therefore runs under a row lock (`SELECT ... FOR UPDATE`) and the new pair is
+saved in the same transaction. If Campfire answers `invalid_grant`, the row is marked
+revoked and someone reconnects through step 1. A connection that refreshes at least
+once every 30 days never expires.
+
+Scopes requested by default: `journal_entries:write transactions:read tags:read reports:read`.
+Override with `CAMPFIRE_SCOPES` (space-separated).
+
+## Routes
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /healthz` | Render | Health check |
+| `GET /oauth/connect` | Admin (`?key=` or `X-Admin-Token`) | Starts the consent flow |
+| `GET /oauth/callback` | Campfire | Finishes it |
+| `GET /oauth/status` | Admin | Connected workspaces, expiry times, last error. No secrets |
+| `GET /campfire/whoami?tenant_id=` | Admin | Calls Campfire with the stored token to prove it works |
+
+## Setup on Render
+
+1. In Render, choose **New > Blueprint** and point it at this repo. `render.yaml`
+   creates the `lantern` web service and the `lantern-db` Postgres database.
+   It asks for `CAMPFIRE_CLIENT_ID` and `CAMPFIRE_CLIENT_SECRET`; leave them blank for now.
+2. Note the service URL, for example `https://lantern-xxxx.onrender.com`.
+3. In Campfire, go to **Settings > Apps** and register an app named Lantern:
+   - Redirect URI: `https://lantern-xxxx.onrender.com/oauth/callback`
+   - Scopes: the four above.
+   Settings > Apps is feature-flagged; ask the Campfire team to enable it if it's missing.
+4. Copy the Client ID and Client Secret straight into the Render service's
+   environment variables. The secret is shown once; don't paste it anywhere else.
+5. Open `https://lantern-xxxx.onrender.com/oauth/connect?key=<ADMIN_TOKEN>`
+   (ADMIN_TOKEN is in the service's Environment tab), choose DS - Lantern, approve.
+6. Check `/oauth/status` and `/campfire/whoami?tenant_id=46933` with the admin token.
+
+`APP_BASE_URL` is optional; Render's `RENDER_EXTERNAL_URL` is used when it's unset.
+Set it if you put a custom domain in front, and register that callback URL instead.
+
+## Local development
+
+```sh
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+TEST_DATABASE_URL=postgresql://localhost/lantern_test .venv/bin/pytest
+```
+
+Database tests are skipped when `TEST_DATABASE_URL` is unset.
