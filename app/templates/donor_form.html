@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Add a donor{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Add a donor</h1><div class="sub">Lantern will create the matching Campfire customer once posting is switched on</div></div></div>
+<div class="panel">
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" class="stack">
+  <div class="row">
+    <label>Name<input name="name" value="{{ donor.name or '' }}" required></label>
+    <label>Type<select name="kind">{% for k, v in DONOR_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if donor.kind == k }}>{{ v }}</option>{% endfor %}</select></label>
+  </div>
+  <div class="row">
+    <label>Email<input type="email" name="email" value="{{ donor.email or '' }}"></label>
+    <label>Phone<input name="phone" value="{{ donor.phone or '' }}"></label>
+  </div>
+  <label>Mailing address <span class="hint">Printed on receipts</span><textarea name="address" rows="3">{{ donor.address or '' }}</textarea></label>
+  <label>Notes<textarea name="notes" rows="2">{{ donor.notes or '' }}</textarea></label>
+  <div class="actions"><button class="btn">Add donor</button><a class="btn ghost" href="/donors">Cancel</a></div>
+</form></div>
+{% endblock %}

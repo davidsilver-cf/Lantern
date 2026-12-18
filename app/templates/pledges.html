@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Pledges{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Pledges</h1><div class="sub">Each pledge becomes a Campfire contract with a billing schedule</div></div><a class="btn" href="/pledges/new">New pledge</a></div>
+<div class="panel">
+{% if pledges %}<table><tr><th>Donor</th><th>Fund</th><th>Pledged</th><th>Schedule</th><th class="num">Amount</th><th class="num">Present value</th><th class="num">Paid</th><th>Campfire</th></tr>
+{% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.donor }}</a></td><td>{{ p.fund }}</td><td>{{ p.pledge_date }}</td><td>{{ p.installments }} × {{ FREQUENCIES[p.frequency]|lower }}</td>
+<td class="num">{{ p.total_amount|money }}</td><td class="num">{{ p.present_value|money }}</td><td class="num">{{ p.paid|money }}</td>
+<td>{% if p.campfire_contract_id %}<span class="badge ok">Contract</span>{% else %}<span class="badge">No contract yet</span>{% endif %}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No pledges yet.</p>{% endif %}
+</div>
+{% endblock %}

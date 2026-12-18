@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% from "_posted.html" import posted %}
+{% block title %}Pledge{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Pledge from {{ pledge.donor }}</h1><div class="sub">{{ pledge.fund }} · made {{ pledge.pledge_date }}</div></div>
+  <a class="btn" href="/gifts/new?pledge_id={{ pledge.id }}">Record a payment</a></div>
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat"><div class="label">Pledged</div><div class="value">{{ pledge.total_amount|money }}</div></div>
+  <div class="stat"><div class="label">Present value</div><div class="value">{{ pledge.present_value|money }}</div><div class="note">at {{ pledge.discount_rate|pct }}</div></div>
+  <div class="stat"><div class="label">Paid</div><div class="value">{{ paid|money }}</div></div>
+  <div class="stat"><div class="label">Still due</div><div class="value">{{ (pledge.total_amount - paid)|money }}</div></div>
+</div>
+<div class="grid cols-2">
+<div class="panel"><h2>Billing schedule</h2>
+<p class="muted">{% if pledge.campfire_contract_id %}Campfire contract {{ pledge.campfire_contract_id }}{% else %}The Campfire contract is created when posting is switched on.{% endif %}</p>
+<table><tr><th>#</th><th>Due</th><th class="num">Amount</th></tr>
+{% for r in schedule %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}</table></div>
+<div class="panel"><h2>Payments</h2>
+{% if payments %}<table><tr><th>Date</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
+{% for g in payments %}<tr><td>{{ g.gift_date }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No payments yet.</p>{% endif %}</div>
+</div>
+{% endblock %}

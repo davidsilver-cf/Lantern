@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Donors{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Donors</h1><div class="sub">Each donor becomes a customer in Campfire</div></div><a class="btn" href="/donors/new">Add a donor</a></div>
+<div class="panel">
+<form method="get" style="margin-bottom:12px;max-width:320px"><input name="q" value="{{ q }}" placeholder="Search by name or email"></form>
+{% if donors %}<table><tr><th>Name</th><th>Type</th><th>Last gift</th><th class="num">Open pledges</th><th class="num">Total given</th><th>Campfire</th></tr>
+{% for d in donors %}<tr><td><a href="/donors/{{ d.id }}">{{ d.name }}</a><div class="muted">{{ d.email or "" }}</div></td><td>{{ DONOR_KINDS[d.kind] }}</td><td>{{ d.last_gift or "" }}</td><td class="num">{{ d.pledges }}</td><td class="num">{{ d.given|money }}</td>
+<td>{% if d.campfire_customer_id %}<span class="badge ok">Customer</span>{% else %}<span class="badge">Not linked</span>{% endif %}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">{% if q %}No donors match.{% else %}No donors yet.{% endif %}</p>{% endif %}
+</div>
+{% endblock %}

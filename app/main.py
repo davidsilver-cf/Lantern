@@ -6,6 +6,8 @@ Routes
   GET /oauth/callback   Campfire redirects here with ?code&state
   GET /oauth/status     Admin only: connected workspaces, no secrets
   GET /campfire/whoami  Admin only: calls Campfire with the stored token, to prove it works
+
+Staff screens (sign in at /login with the ADMIN_TOKEN) are in app/staff.py.
 """
 
 from __future__ import annotations
@@ -16,11 +18,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from psycopg_pool import ConnectionPool
 
-from . import oauth
+from . import oauth, seed, staff
 from .campfire import CampfireClient
 from .config import WHOAMI_PATH, load_settings
 from .crypto import TokenCipher
@@ -34,6 +37,7 @@ async def lifespan(app: FastAPI):
     pool = ConnectionPool(settings.database_url, min_size=1, max_size=5, open=True)
     with pool.connection() as conn:
         conn.execute(SCHEMA)
+        seed.seed(conn)
     app.state.settings = settings
     app.state.pool = pool
     app.state.cipher = TokenCipher(settings.token_key)
@@ -46,12 +50,22 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Lantern", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
+app.include_router(staff.router)
+
+
+@app.exception_handler(staff.NeedsLogin)
+def needs_login(request: Request, exc: staff.NeedsLogin) -> RedirectResponse:
+    return RedirectResponse("/login", status_code=303)
 
 
 def require_admin(
+    request: Request,
     key: str | None = Query(default=None),
     x_admin_token: str | None = Header(default=None),
 ) -> None:
+    if staff.is_staff(request):
+        return
     supplied = key or x_admin_token or ""
     if not hmac.compare_digest(supplied, app.state.settings.admin_token):
         raise HTTPException(status_code=401, detail="Admin token required")

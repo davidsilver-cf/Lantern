@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% from "_posted.html" import posted %}
+{% block title %}{{ fund.name }}{% endblock %}
+{% block body %}
+<div class="head"><div><h1>{{ fund.number }} {{ fund.name }}</h1><div class="sub">{{ RESTRICTIONS[fund.restriction] }}{% if fund.pool %} · invested in {{ fund.pool }}{% endif %}</div></div>
+  <div class="actions"><a class="btn ghost" href="/funds/{{ fund.id }}/edit">Edit fund</a><a class="btn" href="/gifts/new">Record a gift</a></div></div>
+<div class="grid cols-2">
+<div class="panel"><h2>Fund details</h2><dl class="facts">
+  <dt>Restriction</dt><dd>{{ RESTRICTIONS[fund.restriction] }}</dd>
+  <dt>Spend policy</dt><dd>{{ fund.spend_rate|pct }} of {{ SPEND_BASES[fund.spend_basis]|lower }}</dd>
+  <dt>Investment pool</dt><dd>{{ fund.pool or "None" }}</dd>
+  <dt>Operating fund</dt><dd>{{ "Yes" if fund.is_operating else "No" }}</dd>
+  <dt>Campfire tag</dt><dd>{% if fund.campfire_tag_id %}Endowment Fund tag {{ fund.campfire_tag_id }}{% else %}<span class="badge">Not linked</span>{% endif %}</dd>
+</dl></div>
+<div class="panel"><h2>Open pledges</h2>
+{% if pledges %}<table><tr><th>Donor</th><th>Pledged</th><th class="num">Amount</th></tr>
+{% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.donor }}</a></td><td>{{ p.pledge_date }}</td><td class="num">{{ p.total_amount|money }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No open pledges.</p>{% endif %}</div>
+</div>
+<div class="panel"><h2>Gifts</h2>
+{% if gifts %}<table><tr><th>Date</th><th>Donor</th><th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
+{% for g in gifts %}<tr><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td><td>{{ METHODS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No gifts to this fund yet.</p>{% endif %}</div>
+<div class="panel"><h2>Distributions</h2>
+{% if dists %}<table><tr><th>Requested</th><th>Purpose</th><th>Status</th><th class="num">Amount</th></tr>
+{% for d in dists %}<tr><td>{{ d.created_at.date() }}</td><td>{{ d.purpose }}</td><td>{{ DIST_STATUS[d.status] }}</td><td class="num">{{ d.amount|money }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No distributions from this fund yet.</p>{% endif %}</div>
+{% endblock %}

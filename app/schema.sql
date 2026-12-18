@@ -20,3 +20,95 @@ CREATE TABLE IF NOT EXISTS campfire_connection (
     revoked_at         TIMESTAMPTZ,
     last_error         TEXT
 );
+
+-- Staff data: funds, pools, donors, gifts, pledges, distributions.
+-- Campfire stays the ledger; these tables hold what Campfire has no place for.
+-- The campfire_* columns stay empty until posting to Campfire is built.
+
+CREATE TABLE IF NOT EXISTS pool (
+    id               SERIAL PRIMARY KEY,
+    name             TEXT NOT NULL UNIQUE,
+    unitized         BOOLEAN NOT NULL DEFAULT TRUE,
+    campfire_tag_id  BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS fund (
+    id               SERIAL PRIMARY KEY,
+    number           TEXT NOT NULL UNIQUE,
+    name             TEXT NOT NULL,
+    restriction      TEXT NOT NULL,   -- permanent | temporary | board | pass_through
+    spend_basis      TEXT NOT NULL DEFAULT 'trailing_12q',
+    spend_rate       NUMERIC(6,4) NOT NULL DEFAULT 0.0450,
+    is_operating     BOOLEAN NOT NULL DEFAULT FALSE,
+    pool_id          INTEGER REFERENCES pool(id),
+    campfire_tag_id  BIGINT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS donor (
+    id                    SERIAL PRIMARY KEY,
+    kind                  TEXT NOT NULL DEFAULT 'individual',  -- individual | household | organization
+    name                  TEXT NOT NULL,
+    email                 TEXT,
+    phone                 TEXT,
+    address               TEXT,
+    notes                 TEXT,
+    campfire_customer_id  BIGINT,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS pledge (
+    id                    SERIAL PRIMARY KEY,
+    donor_id              INTEGER NOT NULL REFERENCES donor(id),
+    fund_id               INTEGER NOT NULL REFERENCES fund(id),
+    pledge_date           DATE NOT NULL,
+    total_amount          NUMERIC(14,2) NOT NULL CHECK (total_amount > 0),
+    installments          INTEGER NOT NULL CHECK (installments BETWEEN 1 AND 120),
+    frequency             TEXT NOT NULL,   -- monthly | quarterly | annual
+    first_due             DATE NOT NULL,
+    discount_rate         NUMERIC(6,4) NOT NULL DEFAULT 0,
+    present_value         NUMERIC(14,2) NOT NULL,
+    status                TEXT NOT NULL DEFAULT 'active',
+    campfire_contract_id  BIGINT,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS pledge_installment (
+    id          SERIAL PRIMARY KEY,
+    pledge_id   INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
+    seq         INTEGER NOT NULL,
+    due_date    DATE NOT NULL,
+    amount      NUMERIC(14,2) NOT NULL,
+    UNIQUE (pledge_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS gift (
+    id               SERIAL PRIMARY KEY,
+    donor_id         INTEGER NOT NULL REFERENCES donor(id),
+    fund_id          INTEGER NOT NULL REFERENCES fund(id),
+    pledge_id        INTEGER REFERENCES pledge(id),
+    gift_date        DATE NOT NULL,
+    amount           NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    method           TEXT NOT NULL,   -- check | wire | stock | cash
+    reference        TEXT,
+    stock_symbol     TEXT,
+    stock_shares     NUMERIC(14,4),
+    memo             TEXT,
+    receipt_number   TEXT UNIQUE,
+    campfire_je_id   BIGINT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS distribution (
+    id               SERIAL PRIMARY KEY,
+    fund_id          INTEGER NOT NULL REFERENCES fund(id),
+    amount           NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    purpose          TEXT NOT NULL,
+    payee            TEXT,
+    requested_by     TEXT NOT NULL,
+    needed_by        DATE,
+    status           TEXT NOT NULL DEFAULT 'draft',  -- draft | submitted | approved | rejected
+    campfire_je_id   BIGINT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    submitted_at     TIMESTAMPTZ
+);
