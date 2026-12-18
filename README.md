@@ -51,6 +51,14 @@ Override with `CAMPFIRE_SCOPES` (space-separated).
    (ADMIN_TOKEN is in the service's Environment tab), choose DS - Lantern, approve.
 6. Check `/oauth/status` and `/campfire/whoami?tenant_id=46933` with the admin token.
 
+### Free tier
+
+`render.yaml` uses Render's free plans for both the web service and the database. What that means here:
+
+- The web service spins down after 15 minutes without traffic. The next request waits about a minute while it starts. OAuth still works, it's just slow the first time.
+- The free Postgres database expires 30 days after it's created, and Render deletes it 14 days later unless it's upgraded. It has 1 GB and no backups, and a workspace can have only one.
+- When the database goes, the stored Campfire tokens go with it, so you reconnect through `/oauth/connect`. Upgrade the database (change `plan` in `render.yaml`) before keeping any engine data there.
+
 `APP_BASE_URL` is optional; Render's `RENDER_EXTERNAL_URL` is used when it's unset.
 Set it if you put a custom domain in front, and register that callback URL instead.
 
