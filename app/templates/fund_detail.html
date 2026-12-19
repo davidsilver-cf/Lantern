@@ -1,6 +1,5 @@
 {% extends "base.html" %}{% from "_posted.html" import posted %}
-{% block title %}{{ fund.name }}{% include "_transactions.html" %}
-{% endblock %}
+{% block title %}{{ fund.name }}{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ fund.number }} {{ fund.name }}</h1><div class="sub">{{ RESTRICTIONS[fund.restriction] }}{% if mix %} · {% for m in mix %}{{ m.pool }} {{ m.pct|mixpct }}{{ ", " if not loop.last }}{% endfor %}{% endif %}</div></div>
   <div class="actions"><a class="btn ghost" href="/funds/{{ fund.id }}/edit">Edit fund</a><a class="btn" href="/gifts/new">Record a gift</a></div></div>
@@ -31,6 +30,7 @@
 <td class="num">{{ p.gifts_in|money }}</td><td class="num">{{ p.pending|money if p.pending else "—" }}</td></tr>{% endfor %}
 <tr class="total"><td>Total</td><td class="num">{{ "100%" if mix else "" }}</td><td></td><td></td><td class="num">{{ value.closing_balance|money if value else "—" }}</td><td colspan="3"></td><td class="num">{{ positions|sum(attribute="gifts_in")|money }}</td><td class="num">{{ positions|sum(attribute="pending")|money }}</td></tr></table>
 {% else %}<p class="muted">The fund has no pool yet. Set a default allocation on <a href="/funds/{{ fund.id }}/edit">Edit fund</a>.</p>{% endif %}</div>
+{% include "_rollforward.html" %}
 <div class="grid cols-2">
 <div class="panel"><h2>Fund details</h2><dl class="facts">
   <dt>Restriction</dt><dd>{{ RESTRICTIONS[fund.restriction] }}</dd>

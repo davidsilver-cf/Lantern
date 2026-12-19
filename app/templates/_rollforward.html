@@ -1,0 +1,32 @@
+{# Rollforward report. Needs rf (from rollforward.report plus base, csv, presets, error, label, sub). #}
+{% macro cell(x) %}{{ x|money if x >= 0 else x|signed }}{% endmacro %}
+{% macro row(ln, cls="") %}<tr class="{{ cls }}">
+<td>{% if ln.href %}<a href="{{ ln.href }}">{{ ln.label }}</a>{% else %}{{ ln.label }}{% endif %}
+  {% if not cls %}<div class="hint muted">{% if ln.begin_asof %}{{ ln.begin_asof }}{% else %}Inception{% endif %} → {% if ln.end_asof %}{{ ln.end_asof }}{% else %}not valued{% endif %} · {{ ln.valuations }} valuation{{ "" if ln.valuations == 1 else "s" }}</div>{% endif %}</td>
+<td class="num">{{ ln.begin_corpus|money }}</td><td class="num">{{ ln.begin_value|money }}</td>
+{% if rf.shares %}<td class="num">{{ ln.begin_shares|units if ln.unitized and ln.begin_shares is not none else "—" }}</td>{% endif %}
+<td class="num">{{ ln.contributions|money }}</td><td class="num">{{ (-ln.distributions)|signed if ln.distributions else "—" }}</td>
+<td class="num">{{ ln.income|signed }}</td><td class="num">{{ ln.realized|signed }}</td><td class="num">{{ ln.unrealized|signed }}</td>
+<td class="num">{{ (-ln.fees)|signed if ln.fees else "—" }}</td>
+<td class="num">{{ ln.end_corpus|money }}</td><td class="num"><strong>{{ ln.end_value|money }}</strong></td>
+{% if rf.shares %}<td class="num">{{ ln.end_shares|units if ln.unitized and ln.end_shares is not none else "—" }}</td>{% endif %}
+</tr>{% endmacro %}
+<div class="panel" id="rollforward"><h2>Rollforward</h2>
+<p class="chart-sub">{{ rf.sub }} Values come from pool valuations: the beginning is the last valuation before the start date and the ending is the last one on or before the end date. Corpus is gifts to date; spending doesn't reduce it.</p>
+<form method="get" action="{{ rf.base }}#rollforward" class="rf-form">
+  <label>Start<input type="date" name="rf_start" value="{{ rf.start }}" required></label>
+  <label>End<input type="date" name="rf_end" value="{{ rf.end }}" required></label>
+  <button class="btn">Run</button>
+  <a class="btn ghost" href="{{ rf.csv }}?start={{ rf.start }}&amp;end={{ rf.end }}">Download CSV</a>
+  <span class="rf-presets">{% for p in rf.presets %}<a href="{{ rf.base }}?rf_start={{ p.start }}&amp;rf_end={{ p.end }}#rollforward" class="{{ 'on' if p.start == rf.start and p.end == rf.end }}">{{ p.label }}</a>{% endfor %}</span>
+</form>
+{% if rf.error %}<p class="error">{{ rf.error }}</p>{% endif %}
+{% if rf.lines %}<div class="wide"><table class="rf">
+<tr><th>{{ rf.label }}</th><th class="num">Beginning corpus</th><th class="num">Beginning value</th>{% if rf.shares %}<th class="num">Beginning shares</th>{% endif %}
+<th class="num">Contributions</th><th class="num">Distributions</th><th class="num">Dividends &amp; interest</th><th class="num">Realized G/L</th><th class="num">Unrealized G/L</th><th class="num">Fees</th>
+<th class="num">Ending corpus</th><th class="num">Ending value</th>{% if rf.shares %}<th class="num">Ending shares</th>{% endif %}</tr>
+{% for ln in rf.lines %}{{ row(ln) }}{% endfor %}
+{% if rf.total %}{{ row(rf.total, "total") }}{% endif %}
+</table></div>
+{% else %}<p class="muted">{{ rf.empty }}</p>{% endif %}
+</div>

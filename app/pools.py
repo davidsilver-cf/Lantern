@@ -352,8 +352,14 @@ def fund_ownership(periods: list[FundPeriod]) -> dict[int, tuple[Decimal, Decima
     value and net change are split by those stakes. Returns donor_id -> (ownership,
     net change, value) for the last period.
     """
+    series = ownership_series(periods)
+    return series[-1] if series else {}
+
+
+def ownership_series(periods: list[FundPeriod]) -> list[dict[int, tuple[Decimal, Decimal, Decimal]]]:
+    """fund_ownership for every period in turn: one donor_id -> (ownership, net change, value) per period."""
     values: dict[int, Decimal] = {}
-    result: dict[int, tuple[Decimal, Decimal, Decimal]] = {}
+    out: list[dict[int, tuple[Decimal, Decimal, Decimal]]] = []
     for p in periods:
         stakes = {d: values.get(d, ZERO) + p.gifts.get(d, ZERO) for d in set(values) | set(p.gifts)}
         before = p.opening + p.contributions
@@ -363,4 +369,5 @@ def fund_ownership(periods: list[FundPeriod]) -> dict[int, tuple[Decimal, Decima
         stakes = {d: s for d, s in stakes.items() if s > 0}
         result = donor_shares(p.closing, p.gain, stakes)
         values = {d: v[2] for d, v in result.items()}
-    return result
+        out.append(result)
+    return out
