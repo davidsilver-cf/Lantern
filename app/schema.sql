@@ -272,3 +272,10 @@ CREATE TABLE IF NOT EXISTS cf_ctx_seen (
     jti        TEXT PRIMARY KEY,
     expires_at TIMESTAMPTZ NOT NULL
 );
+
+-- Restriction tag group in Campfire: the tag each fund restriction puts on posted lines.
+CREATE TABLE IF NOT EXISTS restriction_tag (
+    restriction     TEXT PRIMARY KEY,
+    campfire_tag_id BIGINT,
+    tag_name        TEXT
+);
