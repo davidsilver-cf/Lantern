@@ -190,16 +190,13 @@ table.acct-table td { vertical-align: top; }
 table.acct-table td { white-space: normal; overflow-wrap: anywhere; }
 details.setup summary { cursor: pointer; }
 
-/* Theme switch: top right of every staff page, so it shows when Lantern is framed in Campfire.
-   Hidden until theme.js wires it up. */
-.topbar { display: flex; justify-content: flex-end; margin: -14px 0 10px; }
-.theme-switch { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--chip); }
+/* Theme switch (bottom of the sidebar). Hidden until theme.js wires it up. */
+.theme-switch { display: flex; gap: 2px; margin: 8px 8px 4px; padding: 2px; border-radius: 8px; background: var(--side-hover); }
 .theme-switch[hidden] { display: none; }
-.theme-switch button { background: none; border: 0; border-radius: 6px; padding: 3px 10px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; }
-.theme-switch button:hover { color: var(--ink); }
-.theme-switch button[aria-pressed="true"] { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px var(--tip-shadow); }
-.theme-switch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-@media print { .topbar { display: none; } }
+.theme-switch button { flex: 1; background: none; border: 0; border-radius: 6px; padding: 5px 0; font: inherit; font-size: 12px; color: var(--side-dim); cursor: pointer; }
+.theme-switch button:hover { color: #fff; }
+.theme-switch button[aria-pressed="true"] { background: var(--side-on); color: #fff; font-weight: 600; }
+.theme-switch button:focus-visible { outline: 2px solid var(--brand-dot); outline-offset: 1px; }
 .brand-dot { color: var(--brand-dot); }
 .section-row td { background: var(--band); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); }
 .callout.saved { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok); }
