@@ -132,10 +132,13 @@ def test_report_pages(conn, monkeypatch):
         assert "Giving by year" in page and f"/donors/{ada}/statement?year=2025" in page
         assert "Ada &lt;b&gt;" in page
 
-        r = client.post("/reports/letterhead", data={"org_name": "Northfield Foundation",
+        r = client.post("/setup/letterhead", data={"org_name": "Northfield Foundation",
                                                      "org_address": "1 Elm St", "org_tax_id": "12-3456789"},
                         follow_redirects=False)
-        assert r.status_code == 303
+        assert r.status_code == 303 and r.headers["location"].startswith("/setup/accounts")
+        setup = client.get("/setup/accounts?letterhead=1").text
+        assert "Letterhead saved" in setup and "Northfield Foundation" in setup
+        assert "Letterhead" not in client.get("/reports").text
 
         stmt = client.get(f"/donors/{ada}/statement?year=2026").text
         assert "2026 giving statement" in stmt and "$1,200.00" in stmt and "$800.00" not in stmt

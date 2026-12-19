@@ -1529,7 +1529,8 @@ NET_ASSET_ROLE = {"permanent": "na_perpetual", "temporary": "na_temporary", "boa
                   "pass_through": "daf_payable"}
 
 
-def account_page(request: Request, conn, error=None, saved=False, status_code=200, overrides=None, pushed=None):
+def account_page(request: Request, conn, error=None, saved=False, status_code=200, overrides=None, pushed=None,
+                 letterhead_saved=False):
     roles = rows(conn, "SELECT * FROM account_role ORDER BY sort")
     connected = rows(conn, "SELECT tenant_id, tenant_name, scopes FROM campfire_connection "
                            "WHERE revoked_at IS NULL ORDER BY connected_at DESC LIMIT 1")
@@ -1545,7 +1546,8 @@ def account_page(request: Request, conn, error=None, saved=False, status_code=20
     """)
     return render(request, "accounts.html", status_code=status_code, nav="accounts", roles=roles,
                   pool_overrides=overrides_list, connected=connected[0] if connected else None,
-                  restrictions=restrictions, error=error, saved=saved, pushed=pushed)
+                  restrictions=restrictions, error=error, saved=saved, pushed=pushed,
+                  letterhead=letterhead(conn), letterhead_saved=letterhead_saved)
 
 
 @staff.post("/setup/accounts/push")
@@ -1573,9 +1575,9 @@ def accounts_push(request: Request):
 
 
 @staff.get("/setup/accounts", response_class=HTMLResponse)
-def accounts(request: Request, saved: int = 0):
+def accounts(request: Request, saved: int = 0, letterhead: int = 0):
     with db(request) as conn:
-        return account_page(request, conn, saved=bool(saved))
+        return account_page(request, conn, saved=bool(saved), letterhead_saved=bool(letterhead))
 
 
 @staff.post("/setup/accounts")
@@ -1746,7 +1748,6 @@ def reports_page(request: Request, basis: str = "calendar", years: int = 5):
     basis, span = summary_args(basis, years)
     with db(request) as conn:
         summary = giving_summary(conn, basis, span)
-        head = letterhead(conn)
         stmt_years = statement_years(conn)
     fg = summary["funds"]
     top = fg.rows[:7]
@@ -1758,7 +1759,7 @@ def reports_page(request: Request, basis: str = "calendar", years: int = 5):
                                     [sum((r["by_year"][y] for r in rest), Decimal(0)) for y in summary["years"]]))
     chart = charts.stacked_columns([summary["labels"][y] for y in summary["years"]], series,
                                    "Gifts by fund", total_name="Total given")
-    return render(request, "reports.html", nav="reports", s=summary, chart=chart, letterhead=head,
+    return render(request, "reports.html", nav="reports", s=summary, chart=chart,
                   stmt_years=stmt_years, BASES=reports.BASES)
 
 
@@ -1785,7 +1786,7 @@ def reports_csv(request: Request, basis: str = "calendar", years: int = 5, by: s
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@staff.post("/reports/letterhead")
+@staff.post("/setup/letterhead")
 def letterhead_save(request: Request, org_name: str = Form(""), org_address: str = Form(""),
                     org_tax_id: str = Form("")):
     values = {"org_name": org_name.strip(), "org_address": org_address.strip(), "org_tax_id": org_tax_id.strip()}
@@ -1795,7 +1796,7 @@ def letterhead_save(request: Request, org_name: str = Form(""), org_address: str
                 INSERT INTO app_setting (key, value) VALUES (%s, %s)
                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
             """, (key, value))
-    return RedirectResponse("/reports#letterhead", status_code=303)
+    return RedirectResponse("/setup/accounts?letterhead=1#letterhead", status_code=303)
 
 
 # ---------- Campfire connection ----------

@@ -7,7 +7,7 @@
     <form method="get" class="inline"><select name="year" aria-label="Year" onchange="this.form.submit()">{% for y in years %}<option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}</select><noscript><button class="btn ghost">Show</button></noscript></form>
     {% if donor %}<a class="btn ghost" href="/donors/{{ donor.id }}">Back to donor</a>{% else %}<a class="btn ghost" href="/reports">Back to reports</a>{% endif %}
     <button class="btn" onclick="window.print()">Print</button></div></div>
-{% if not letterhead.org_name %}<div class="callout noprint">Statements have no letterhead yet. Add your organization's name, address and tax ID under <a href="/reports#letterhead">Reports › Letterhead</a>.</div>{% endif %}
+{% if not letterhead.org_name %}<div class="callout noprint">Statements have no letterhead yet. Add your organization's name, address and tax ID under <a href="/setup/accounts#letterhead">Account setup › Letterhead</a>.</div>{% endif %}
 {% if not statements %}<div class="panel"><p class="muted">No gifts in {{ year }}.</p></div>{% endif %}
 {% for st in statements %}
 <div class="receipt statement">
