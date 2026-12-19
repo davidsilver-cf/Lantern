@@ -6,6 +6,7 @@ posts to Campfire yet: each record shows "Not posted" until posting is built.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -650,7 +651,7 @@ def latest_valuation(conn, pool_id: int, before: date | None = None) -> dict | N
 
 def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal,
                       management_fee: Decimal = Decimal(0), other_fees: Decimal = Decimal(0),
-                      realized: Decimal = Decimal(0), income: Decimal = Decimal(0)):
+                      realized: Decimal = Decimal(0), income: Decimal = Decimal(0), frequency: str = "monthly"):
     prior = latest_valuation(conn, pool["id"], before=period_end)
     after = rows(conn, "SELECT 1 FROM pool_valuation WHERE pool_id = %s AND period_end >= %s",
                  (pool["id"], period_end))
@@ -662,20 +663,34 @@ def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal,
                       (prior["id"],)):
             opening[a["fund_id"]] = pool_math.Holding(a["closing_balance"], a["units"])
     start = prior["period_end"] if prior else None
-    flows = {}
+    dated: dict[int, list] = {}
     for r in rows(conn, """
-        SELECT f.id AS fund_id,
-          coalesce((SELECT sum(amount) FROM gift g WHERE g.fund_id = f.id
-                    AND (%s::date IS NULL OR g.gift_date > %s::date) AND g.gift_date <= %s), 0) AS contributions,
-          coalesce((SELECT sum(amount) FROM distribution x WHERE x.fund_id = f.id AND x.status = 'approved'
-                    AND (%s::date IS NULL OR x.created_at::date > %s::date) AND x.created_at::date <= %s), 0) AS distributions
-        FROM fund f WHERE f.pool_id = %s
-    """, (start, start, period_end, start, start, period_end, pool["id"])):
-        if r["contributions"] or r["distributions"]:
-            flows[r["fund_id"]] = pool_math.Flow(r["contributions"], r["distributions"])
+        SELECT g.fund_id, g.gift_date AS on_date, g.amount, 'Gift ' || g.id || ' from ' || d.name AS label
+        FROM gift g JOIN fund f ON f.id = g.fund_id JOIN donor d ON d.id = g.donor_id
+        WHERE f.pool_id = %s AND (%s::date IS NULL OR g.gift_date > %s::date) AND g.gift_date <= %s
+        UNION ALL
+        SELECT x.fund_id, x.created_at::date, -x.amount, 'Distribution ' || x.id
+        FROM distribution x JOIN fund f ON f.id = x.fund_id
+        WHERE f.pool_id = %s AND x.status = 'approved'
+          AND (%s::date IS NULL OR x.created_at::date > %s::date) AND x.created_at::date <= %s
+    """, (pool["id"], start, start, period_end, pool["id"], start, start, period_end)):
+        dated.setdefault(r["fund_id"], []).append(
+            pool_math.DatedFlow(r["on_date"], r["amount"], f'{r["label"]}: {money(abs(r["amount"]))}'))
+    flows = {}
+    for f, fl in dated.items():
+        c = sum((x.amount for x in fl if x.amount > 0), Decimal(0))
+        d = -sum((x.amount for x in fl if x.amount < 0), Decimal(0))
+        if c or d:
+            flows[f] = pool_math.Flow(c, d)
+    first_day = pool_math.period_start(start, period_end, frequency)
+    daily = None
+    if not pool["unitized"]:
+        daily = {f: pool_math.average_daily_balance(opening.get(f, pool_math.Holding()).balance, dated.get(f, []),
+                                                    first_day, period_end)
+                 for f in sorted(set(opening) | set(flows))}
     result = pool_math.allocate(opening, flows, market_value, pool["unitized"], management_fee, other_fees,
-                                realized, income)
-    return result, prior
+                                realized, income, adb={f: v.adb for f, v in daily.items()} if daily else None)
+    return dataclasses.replace(result, period_start=first_day, daily=daily), prior
 
 
 def fund_names(conn) -> dict[int, str]:
@@ -716,7 +731,7 @@ def transactions(conn, fund_ids: list[int] | None = None, pool_id: int | None = 
         SELECT v.id AS valuation_id, v.pool_id, p.name AS pool, p.unitized, v.period_end, v.unit_value_begin,
                v.unit_value, v.campfire_je_id, f.id AS fund_id, f.number || ' ' || f.name AS fund,
                a.opening_balance, a.contributions, a.distributions, a.income, a.realized_gl, a.unrealized_gl,
-               a.management_fee, a.other_fees, a.gain, a.units_new, a.units, a.ownership, a.closing_balance
+               a.management_fee, a.other_fees, a.gain, a.units_new, a.units, a.ownership, a.result_share, a.adb, a.closing_balance
         FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
         JOIN pool p ON p.id = v.pool_id JOIN fund f ON f.id = a.fund_id
         WHERE {where} ORDER BY v.period_end DESC, f.number
@@ -804,6 +819,8 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
     return render(request, "pool_detail.html", status_code=status_code, nav="pools", pool=pool,
                   history=history, latest=latest, holdings=holdings, funds_in=funds_in, form=form,
                   preview=preview, error=error, names=fund_names(conn), imported=imported,
+                  trail_from_result=trail_from_result,
+                  preview_end=parse_date(form["period_end"], "Period end") if preview else None,
                   import_error=import_error, claude_reader=stmt.claude_available(),
                   charts=pool_charts(pool, history, holdings) if history else None,
                   tx=transactions(conn, fund_ids=[f["id"] for f in funds_in], pool_id=pool_id), tx_scope="pool")
@@ -955,7 +972,7 @@ def pool_valuation_new(
             ofee = parse_money(other_fees, "Other fees")
             realized = parse_money(realized_gl, "Realized gain/loss", allow_negative=True)
             inc = parse_money(income, "Income", allow_negative=True)
-            result, prior = compute_valuation(conn, pool, end, mv, mfee, ofee, realized, inc)
+            result, prior = compute_valuation(conn, pool, end, mv, mfee, ofee, realized, inc, frequency)
         except ValueError as exc:
             return pool_page(request, conn, pool_id, form, error=str(exc), status_code=400,
                              imported=load_import(conn, pool_id, statement_id))
@@ -979,12 +996,64 @@ def pool_valuation_new(
             conn.execute("""
                 INSERT INTO pool_allocation (valuation_id, fund_id, opening_balance, contributions, distributions,
                     income, realized_gl, unrealized_gl, management_fee, other_fees, units_begin, units_new, units,
-                    ownership, gain, closing_balance)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ownership, gain, closing_balance, adb, result_share)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (vid, a.fund_id, a.opening_balance, a.contributions, a.distributions, a.income, a.realized, a.unrealized,
                   a.management_fee, a.other_fees, a.units_begin, a.units_new, a.units, a.ownership, a.gain,
-                  a.closing_balance))
+                  a.closing_balance, a.adb, a.result_share))
+        conn.execute("UPDATE pool_valuation SET period_start = %s, period_days = %s WHERE id = %s",
+                     (result.period_start, (end - result.period_start).days + 1, vid))
+        for fund_id, db_ in (result.daily or {}).items():
+            for seq, st in enumerate(db_.stretches, 1):
+                conn.execute("""
+                    INSERT INTO pool_adb_stretch (valuation_id, fund_id, seq, start_date, end_date, days, balance,
+                        balance_days, event)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (vid, fund_id, seq, st.start, st.end, st.days, st.balance, st.balance_days, st.event))
     return RedirectResponse(f"/pools/{pool_id}/valuations/{vid}", status_code=303)
+
+
+def adb_trail(conn, vid: int) -> list[dict]:
+    out: dict[int, dict] = {}
+    for r in rows(conn, """
+        SELECT s.*, f.number || ' ' || f.name AS fund, a.adb FROM pool_adb_stretch s
+        JOIN fund f ON f.id = s.fund_id
+        JOIN pool_allocation a ON a.valuation_id = s.valuation_id AND a.fund_id = s.fund_id
+        WHERE s.valuation_id = %s ORDER BY f.number, s.seq
+    """, (vid,)):
+        t = out.setdefault(r["fund_id"], {"fund": r["fund"], "adb": r["adb"], "total": Decimal(0), "stretches": []})
+        t["stretches"].append({**r, "start": r["start_date"], "end": r["end_date"]})
+        t["total"] += r["balance_days"]
+    return list(out.values())
+
+
+def trail_from_result(result, names: dict[int, str]) -> list[dict]:
+    return [{"fund": names.get(f, str(f)), "adb": d.adb, "stretches": d.stretches,
+             "total": sum((s.balance_days for s in d.stretches), Decimal(0))}
+            for f, d in sorted((result.daily or {}).items(), key=lambda kv: names.get(kv[0], ""))]
+
+
+@staff.get("/pools/{pool_id}/valuations/{vid}/adb.csv")
+def pool_valuation_adb_csv(request: Request, pool_id: int, vid: int):
+    import csv
+    import io
+
+    with db(request) as conn:
+        pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+        val = one(conn, "SELECT * FROM pool_valuation WHERE id = %s AND pool_id = %s", (vid, pool_id))
+        trail = adb_trail(conn, vid)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Pool", "Period start", "Period end", "Period days", "Fund", "From", "To", "Days", "Balance",
+                "Balance x days", "What changed the balance", "Fund average daily balance"])
+    for t in trail:
+        for st in t["stretches"]:
+            w.writerow([pool["name"], val["period_start"], val["period_end"], val["period_days"], t["fund"],
+                        st["start_date"], st["end_date"], st["days"], st["balance"], st["balance_days"],
+                        st["event"], t["adb"]])
+    name = f'adb-{pool["name"].replace(" ", "-").lower()}-{val["period_end"]}.csv'
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @staff.get("/pools/{pool_id}/valuations/{vid}", response_class=HTMLResponse)
@@ -1065,7 +1134,8 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int):
     for a in allocs:
         a["unrealized"] = a["unrealized_gl"]
         a["realized"] = a["realized_gl"]
-    return render(request, "pool_valuation.html", nav="pools", pool=pool, val=val, prior=prior,
+        trail = adb_trail(conn, vid)
+    return render(request, "pool_valuation.html", nav="pools", pool=pool, val=val, prior=prior, trail=trail,
                   summary_=summary, allocs=allocs, donor_rows=donor_rows, is_latest=is_latest)
 
 
@@ -1163,7 +1233,7 @@ async def pool_statement_import(request: Request, pool_id: int, statement: Uploa
                 conn, pool, end, mv, parse_money(form["management_fee"], "Management fee"),
                 parse_money(form["other_fees"], "Other fees"),
                 parse_money(form["realized_gl"], "Realized gain/loss", allow_negative=True),
-                parse_money(form["income"], "Income", allow_negative=True))
+                parse_money(form["income"], "Income", allow_negative=True), form["frequency"])
             preview = {"result": result, "prior": prior}
             imported["checks"] = statement_checks(ex, prior, result)
             error = None

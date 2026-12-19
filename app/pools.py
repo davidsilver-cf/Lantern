@@ -15,7 +15,10 @@ Each component is allocated to the funds invested in the pool by their ownership
 - Unitized pool: contributions buy new shares at the beginning NAV per share
   (the first shares cost $10.00), and each fund owns its shares over total shares.
   Ending NAV per share = ending valuation / ending shares.
-- Non-unitized pool: each fund owns (beginning value + net contributions) / total.
+- Non-unitized pool: each period's results are shared by average daily balance
+  (ADB). A fund's balance only changes on the days money comes in or goes out, so
+  ADB = sum of (balance x days held at that balance) / days in the period. Money
+  that arrives on a day counts for that day. Each stretch is kept as an audit trail.
 
 Within a fund, each donor's share follows their cumulative gifts to that fund.
 Every component is rounded to cents with the remainder on the largest holder, so
@@ -25,6 +28,7 @@ funds always add up to the pool and donors to their fund.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 CENT = Decimal("0.01")
@@ -50,6 +54,65 @@ class Flow:
 
 
 @dataclass(frozen=True)
+class DatedFlow:
+    on: date
+    amount: Decimal          # + contribution, - distribution
+    label: str               # what moved, for the audit trail
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """One run of days at a constant balance: the audit trail behind an ADB."""
+    start: date
+    end: date
+    days: int
+    balance: Decimal
+    event: str
+
+    @property
+    def balance_days(self) -> Decimal:
+        return self.balance * self.days
+
+
+@dataclass(frozen=True)
+class DailyBalance:
+    adb: Decimal
+    period_days: int
+    stretches: list[Stretch]
+
+
+def average_daily_balance(opening: Decimal, flows: list[DatedFlow], start: date, end: date) -> DailyBalance:
+    """ADB of one fund from start to end, both days included.
+
+    Flows dated before start (first valuation of a pool) count from the first day.
+    """
+    if end < start:
+        raise ValueError("The period ends before it starts")
+    period_days = (end - start).days + 1
+    pending = sorted(flows, key=lambda f: (f.on, f.label))
+    balance, day, event = opening, start, "Opening balance"
+    early = [f for f in pending if f.on <= start]
+    if early:
+        balance += sum((f.amount for f in early), ZERO)
+        event = "; ".join(["Opening balance"] + [f.label for f in early]) if opening else "; ".join(f.label for f in early)
+    later = [f for f in pending if f.on > start]
+    stretches: list[Stretch] = []
+    i = 0
+    while i < len(later):
+        on = later[i].on
+        same = [f for f in later[i:] if f.on == on]
+        stretches.append(Stretch(day, on - timedelta(days=1), (on - day).days, balance, event))
+        balance += sum((f.amount for f in same), ZERO)
+        if balance < 0:
+            raise ValueError(f"The balance goes negative on {on}: a distribution exceeds the balance")
+        day, event = on, "; ".join(f.label for f in same)
+        i += len(same)
+    stretches.append(Stretch(day, end, (end - day).days + 1, balance, event))
+    total = sum((s.balance_days for s in stretches), ZERO)
+    return DailyBalance((total / period_days).quantize(CENT, rounding=ROUND_HALF_UP), period_days, stretches)
+
+
+@dataclass(frozen=True)
 class Allocation:
     fund_id: int
     opening_balance: Decimal
@@ -66,6 +129,8 @@ class Allocation:
     ownership: Decimal          # fraction of the pool, 0..1
     gain: Decimal               # unrealized - fees: the net change allocated
     closing_balance: Decimal
+    adb: Decimal | None = None          # average daily balance (non-unitized pools)
+    result_share: Decimal | None = None  # fraction of the period's results, 0..1
 
 
 @dataclass(frozen=True)
@@ -85,6 +150,8 @@ class Result:
     total_units: Decimal | None
     unit_value_open: Decimal | None
     unit_value_close: Decimal | None
+    period_start: date | None = None
+    daily: dict | None = None    # fund_id -> DailyBalance, the ADB audit trail
 
     @property
     def net_flows(self) -> Decimal:
@@ -98,6 +165,17 @@ class Result:
     def period_return(self) -> Decimal | None:
         base = self.opening_value + self.net_flows
         return None if base <= 0 else self.gain / base
+
+
+def period_start(prior_end: date | None, period_end: date, frequency: str) -> date:
+    """Day after the prior valuation; for a pool's first valuation, the start of its month or quarter."""
+    if prior_end:
+        return prior_end + timedelta(days=1)
+    months_back = 2 if frequency == "quarterly" else 0
+    y, m = period_end.year, period_end.month - months_back
+    if m < 1:
+        y, m = y - 1, m + 12
+    return date(y, m, 1)
 
 
 def _cents(x: Decimal) -> Decimal:
@@ -120,7 +198,10 @@ def allocate(
     other_fees: Decimal = ZERO,
     realized: Decimal = ZERO,
     income: Decimal = ZERO,
+    adb: dict[int, Decimal] | None = None,
 ) -> Result:
+    """adb: each fund's average daily balance. When given (non-unitized pools), the
+    period's income, gains and fees are shared by ADB instead of by balance."""
     if market_value < 0:
         raise ValueError("The ending valuation can't be negative")
     if management_fee < 0 or other_fees < 0:
@@ -166,11 +247,28 @@ def allocate(
         nav_close = market_value / total_units
 
     biggest = max(fund_ids, key=lambda f: (weights[f], -f)) if fund_ids else None
-    closing = _spread(market_value, weights, total_weight, biggest)
-    mgmt = _spread(management_fee, weights, total_weight, biggest)
-    other = _spread(other_fees, weights, total_weight, biggest)
-    real = _spread(realized, weights, total_weight, biggest)
-    inc = _spread(income, weights, total_weight, biggest)
+    use_adb = adb is not None and not unitized
+    if use_adb:
+        shares = {f: adb.get(f, ZERO) for f in fund_ids}
+        total_share = sum(shares.values(), ZERO)
+        if total_share <= 0:
+            shares, total_share = weights, total_weight
+        top = max(fund_ids, key=lambda f: (shares[f], -f))
+        mgmt = _spread(management_fee, shares, total_share, top)
+        other = _spread(other_fees, shares, total_share, top)
+        real = _spread(realized, shares, total_share, top)
+        inc = _spread(income, shares, total_share, top)
+        unreal = _spread(unrealized, shares, total_share, top)
+        closing = {f: opening.get(f, Holding()).balance + flows.get(f, Flow()).net + inc[f] + real[f]
+                   + unreal[f] - mgmt[f] - other[f] for f in fund_ids}
+        if any(v < 0 for v in closing.values()):
+            raise ValueError("A fund's share of this period's losses is more than its balance")
+    else:
+        closing = _spread(market_value, weights, total_weight, biggest)
+        mgmt = _spread(management_fee, weights, total_weight, biggest)
+        other = _spread(other_fees, weights, total_weight, biggest)
+        real = _spread(realized, weights, total_weight, biggest)
+        inc = _spread(income, weights, total_weight, biggest)
 
     allocations = []
     for f in fund_ids:
@@ -190,9 +288,11 @@ def allocate(
             units_begin=units_begin.get(f, ZERO),
             units_new=units_new.get(f, ZERO),
             units=units.get(f, ZERO),
-            ownership=weights[f] / total_weight,
+            ownership=(closing[f] / market_value if use_adb and market_value > 0 else weights[f] / total_weight),
             gain=gain,
             closing_balance=closing[f],
+            adb=adb.get(f, ZERO) if use_adb else None,
+            result_share=(shares[f] / total_share) if use_adb else weights[f] / total_weight,
         ))
     return Result(
         allocations=allocations,

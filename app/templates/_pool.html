@@ -26,13 +26,26 @@
 {%- endmacro %}
 
 {% macro funds_table(allocs, unitized, names=none) -%}
-{% set show_dist = allocs|selectattr("distributions")|list|length > 0 %}
+{% set show_dist = allocs|selectattr("distributions")|list|length > 0 %}{% set show_adb = not unitized and allocs|selectattr("adb", "ne", none)|list|length > 0 %}
 <table>
 <tr><th>Fund</th><th class="num">Beginning</th><th class="num">Contributions</th>{% if show_dist %}<th class="num">Distributions</th>{% endif %}<th class="num">Income</th><th class="num">Realized G/L</th><th class="num">Unrealized G/L</th><th class="num">Mgmt fee</th><th class="num">Other fees</th>
-{% if unitized %}<th class="num">Beg. shares</th><th class="num">New shares</th><th class="num">End shares</th>{% endif %}<th class="num">Ownership</th><th class="num">Ending</th></tr>
+{% if unitized %}<th class="num">Beg. shares</th><th class="num">New shares</th><th class="num">End shares</th>{% endif %}{% if show_adb %}<th class="num">Avg daily balance</th><th class="num">Share of results</th><th class="num">Ending ownership</th>{% else %}<th class="num">Ownership</th>{% endif %}<th class="num">Ending</th></tr>
 {% for a in allocs %}<tr><td>{% if names %}{{ names[a.fund_id] }}{% else %}<a href="/funds/{{ a.fund_id }}">{{ a.fund }}</a>{% endif %}</td><td class="num">{{ a.opening_balance|money }}</td><td class="num">{{ a.contributions|money }}</td>{% if show_dist %}<td class="num">{{ a.distributions|money }}</td>{% endif %}
 <td class="num">{{ a.income|signed }}</td><td class="num">{{ a.realized|signed }}</td><td class="num">{{ a.unrealized|signed }}</td><td class="num">{{ a.management_fee|money }}</td><td class="num">{{ a.other_fees|money }}</td>
 {% if unitized %}<td class="num">{{ a.units_begin|units }}</td><td class="num">{{ a.units_new|units }}</td><td class="num">{{ a.units|units }}</td>{% endif %}
-<td class="num">{{ a.ownership|pct }}</td><td class="num">{{ a.closing_balance|money }}</td></tr>{% endfor %}
+{% if show_adb %}<td class="num">{{ a.adb|money if a.adb is not none else "—" }}</td><td class="num">{{ a.result_share|pct if a.result_share is not none else "—" }}</td>{% endif %}<td class="num">{{ a.ownership|pct }}</td><td class="num">{{ a.closing_balance|money }}</td></tr>{% endfor %}
 </table>
+{%- endmacro %}
+
+
+{# trail: list of {fund, adb, total, stretches:[{start,end,days,balance,balance_days,event}]} #}
+{% macro adb_trail(trail, start, end, days, csv_url=none) -%}
+<p class="muted">Average daily balance from {{ start.strftime('%b %-d, %Y') }} to {{ end.strftime('%b %-d, %Y') }} ({{ days }} days). A fund's balance only changes when money comes in or goes out, so each row is a run of days at one balance. Balance × days, added up and divided by {{ days }}, is the average daily balance. Income, gains and fees are shared in proportion to it.{% if csv_url %} <a href="{{ csv_url }}">Download CSV</a>{% endif %}</p>
+{% for t in trail %}
+<details class="adb" {{ 'open' if loop.first }}><summary><strong>{{ t.fund }}</strong> <span class="muted">· average daily balance {{ t.adb|money }}</span></summary>
+<table><tr><th>From</th><th>To</th><th class="num">Days</th><th class="num">Balance</th><th class="num">Balance × days</th><th>What changed the balance</th></tr>
+{% for s in t.stretches %}<tr><td>{{ s.start }}</td><td>{{ s.end }}</td><td class="num">{{ s.days }}</td><td class="num">{{ s.balance|money }}</td><td class="num">{{ s.balance_days|money }}</td><td class="muted">{{ s.event }}</td></tr>{% endfor %}
+<tr class="total"><td colspan="2">Total</td><td class="num">{{ days }}</td><td></td><td class="num">{{ t.total|money }}</td><td>÷ {{ days }} days = <strong>{{ t.adb|money }}</strong></td></tr>
+</table></details>
+{% endfor %}
 {%- endmacro %}

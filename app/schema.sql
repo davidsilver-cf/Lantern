@@ -211,3 +211,23 @@ CREATE TABLE IF NOT EXISTS campfire_vendor (
     status      TEXT,
     synced_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Average daily balance (Dave, 2026-12-19): non-unitized pools share each period's
+-- results by ADB. Each stretch of days at one balance is kept as the audit trail.
+ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS period_start DATE;
+ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS period_days INTEGER;
+ALTER TABLE pool_allocation ADD COLUMN IF NOT EXISTS adb NUMERIC(16,2);
+ALTER TABLE pool_allocation ADD COLUMN IF NOT EXISTS result_share NUMERIC(12,10);
+CREATE TABLE IF NOT EXISTS pool_adb_stretch (
+    id            BIGSERIAL PRIMARY KEY,
+    valuation_id  INTEGER NOT NULL REFERENCES pool_valuation(id) ON DELETE CASCADE,
+    fund_id       INTEGER NOT NULL REFERENCES fund(id),
+    seq           INTEGER NOT NULL,
+    start_date    DATE NOT NULL,
+    end_date      DATE NOT NULL,
+    days          INTEGER NOT NULL,
+    balance       NUMERIC(16,2) NOT NULL,
+    balance_days  NUMERIC(22,2) NOT NULL,
+    event         TEXT NOT NULL,
+    UNIQUE (valuation_id, fund_id, seq)
+);
