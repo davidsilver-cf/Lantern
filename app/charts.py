@@ -18,11 +18,17 @@ from html import escape
 
 from markupsafe import Markup
 
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-OTHER = "#a3a3a3"
-INK, INK2, GRID, AXIS, SURFACE = "#191919", "#666666", "#e7e7e7", "#c2c2c2", "#ffffff"
+# Colors are CSS custom properties (see static/style.css), so every chart follows the
+# light, dark or auto theme. Light: blue #257de0, orange #f47230, aqua #00b894,
+# yellow #f2a600, magenta #ee7fac, green #008a17, violet #6a4ce2, red #ec4647; the dark
+# theme uses the same hues stepped for the dark surface. SVG marks take them through
+# style="", because presentation attributes don't read var().
+SERIES = [f"var(--series-{i})" for i in range(1, 9)]
+OTHER = "var(--series-other)"
+INK, INK2, GRID, AXIS, SURFACE = ("var(--chart-ink)", "var(--chart-ink-2)", "var(--chart-grid)",
+                                  "var(--chart-axis)", "var(--panel)")
 # Text inside a filled block: near-black on yellow, white elsewhere.
-INSIDE_INK = {"#f2a600": "#0b0b0b"}
+INSIDE_INK = {SERIES[3]: "#0b0b0b"}
 
 
 @dataclass
@@ -124,7 +130,7 @@ def line_chart(labels: list[str], series: list[Series], label: str, area_first: 
 
     parts = []
     for t in ticks:
-        parts.append(f'<line x1="{left}" x2="{left + pw}" y1="{y(t):.1f}" y2="{y(t):.1f}" stroke="{AXIS if t == lo and not per_share else GRID}" stroke-width="1"/>')
+        parts.append(f'<line x1="{left}" x2="{left + pw}" y1="{y(t):.1f}" y2="{y(t):.1f}" style="stroke:{AXIS if t == lo and not per_share else GRID}" stroke-width="1"/>')
         parts.append(f'<text x="{left - 8}" y="{y(t) + 4:.1f}" text-anchor="end" class="tick">{tick_fmt(t)}</text>')
     step = max(1, math.ceil(n / 6))
     for i, lab in enumerate(labels):
@@ -138,10 +144,10 @@ def line_chart(labels: list[str], series: list[Series], label: str, area_first: 
         d = " ".join(f"{'M' if j == 0 else 'L'}{px:.1f},{py:.1f}" for j, (px, py) in enumerate(pts))
         if k == 0 and area_first and len(pts) > 1:
             parts.append(f'<path d="{d} L{pts[-1][0]:.1f},{y(max(lo, 0)):.1f} L{pts[0][0]:.1f},{y(max(lo, 0)):.1f} Z" '
-                         f'fill="{s.color}" opacity="0.10"/>')
-        parts.append(f'<path d="{d}" fill="none" stroke="{s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
+                         f'style="fill:{s.color}" opacity="0.10"/>')
+        parts.append(f'<path d="{d}" fill="none" style="stroke:{s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
         px, py = pts[-1]
-        parts.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="4" fill="{s.color}" stroke="{SURFACE}" stroke-width="2"/>')
+        parts.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="4" style="fill:{s.color};stroke:{SURFACE}" stroke-width="2"/>')
         last = next(float(v) for v in reversed(s.values) if v is not None)
         ends.append([py, tick_fmt(last) if per_share else compact_money(last)])
     # End labels (value only; the legend names the series). Skip one that would collide.
@@ -152,7 +158,7 @@ def line_chart(labels: list[str], series: list[Series], label: str, area_first: 
             parts.append(f'<text x="{left + pw + 8}" y="{py + 4:.1f}" class="end">{text}</text>')
             placed.append(py)
     # Crosshair hit columns, one per x.
-    parts.append(f'<line class="xhair" x1="0" x2="0" y1="{top}" y2="{top + ph}" stroke="{AXIS}" stroke-width="1" visibility="hidden"/>')
+    parts.append(f'<line class="xhair" x1="0" x2="0" y1="{top}" y2="{top + ph}" style="stroke:{AXIS}" stroke-width="1" visibility="hidden"/>')
     colw = pw / max(n - 1, 1)
     for i, lab in enumerate(labels):
         rows = [[s.name, full_fmt(s.values[i]), s.color] for s in series if s.values[i] is not None]
@@ -182,7 +188,7 @@ def stacked_columns(labels: list[str], series: list[Series], label: str, w: int 
 
     parts = []
     for t in ticks:
-        parts.append(f'<line x1="{left}" x2="{left + pw}" y1="{y(t):.1f}" y2="{y(t):.1f}" stroke="{AXIS if t == 0 else GRID}" stroke-width="1"/>')
+        parts.append(f'<line x1="{left}" x2="{left + pw}" y1="{y(t):.1f}" y2="{y(t):.1f}" style="stroke:{AXIS if t == 0 else GRID}" stroke-width="1"/>')
         parts.append(f'<text x="{left - 8}" y="{y(t) + 4:.1f}" text-anchor="end" class="tick">{compact_money(t)}</text>')
     band = pw / n
     bw = min(24.0, band * 0.6)
@@ -242,7 +248,7 @@ def bar_columns(labels: list[str], values: list, label: str, color: str = SERIES
     fmt = (lambda v: f"{v * 100:.1f}%") if pct else compact_money
     parts = []
     for t in ticks:
-        parts.append(f'<line x1="{left}" x2="{left + pw}" y1="{y(t):.1f}" y2="{y(t):.1f}" stroke="{AXIS if t == 0 else GRID}" stroke-width="1"/>')
+        parts.append(f'<line x1="{left}" x2="{left + pw}" y1="{y(t):.1f}" y2="{y(t):.1f}" style="stroke:{AXIS if t == 0 else GRID}" stroke-width="1"/>')
         parts.append(f'<text x="{left - 8}" y="{y(t) + 4:.1f}" text-anchor="end" class="tick">{fmt(t)}</text>')
     n = len(labels)
     band = pw / n
@@ -264,14 +270,14 @@ def _bar(x: float, y: float, w: float, h: float, color: str, round_end: bool, up
     """A column with a 4px rounded data end and a square baseline end."""
     r = min(4.0, h / 2, w / 2) if round_end else 0
     if r <= 0:
-        return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" fill="{color}"/>'
+        return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" style="fill:{color}"/>'
     if up:
         d = (f"M{x:.1f},{y + h:.1f} V{y + r:.1f} Q{x:.1f},{y:.1f} {x + r:.1f},{y:.1f} H{x + w - r:.1f} "
              f"Q{x + w:.1f},{y:.1f} {x + w:.1f},{y + r:.1f} V{y + h:.1f} Z")
     else:
         d = (f"M{x:.1f},{y:.1f} V{y + h - r:.1f} Q{x:.1f},{y + h:.1f} {x + r:.1f},{y + h:.1f} H{x + w - r:.1f} "
              f"Q{x + w:.1f},{y + h:.1f} {x + w:.1f},{y + h - r:.1f} V{y:.1f} Z")
-    return f'<path d="{d}" fill="{color}"/>'
+    return f'<path d="{d}" style="fill:{color}"/>'
 
 
 def segmented_bar(parts: list[tuple[str, object]], label: str, max_parts: int = 8, legend: bool = True) -> Markup:
