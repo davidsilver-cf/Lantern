@@ -2,9 +2,21 @@
 {% block title %}Account setup{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Account setup</h1><div class="sub">The Campfire GL account each kind of posting goes to</div></div>
-  <a class="btn ghost" href="/setup/accounts.csv">Download for Campfire (CSV)</a></div>
+  <div class="actions">
+    <a class="btn ghost" href="/setup/accounts.csv">Download CSV</a>
+    {% if connected %}<form method="post" action="/setup/accounts/push" style="display:inline"><button class="btn">Create in Campfire</button></form>{% endif %}
+  </div></div>
 {% if saved %}<div class="callout saved">Saved.</div>{% endif %}
-<div class="callout">These accounts need to exist in your Campfire chart of accounts before Lantern can post. Add the new ones in Campfire (the CSV lists them), and leave the number blank for an account you already have. Once Lantern is connected, each account will be matched by number.</div>
+{% if pushed %}<div class="panel"><h2>Campfire: {{ connected.tenant_name }}</h2>
+<table><tr><th>Number</th><th>Name</th><th>Used for</th><th>Result</th></tr>
+{% for o in pushed %}<tr><td>{{ o.number }}</td><td>{{ o.name }}</td><td class="muted">{{ o.used_for }}</td>
+<td>{% if o.action == "created" %}<span class="badge ok">Created</span>{% elif o.action == "exists" %}<span class="badge ok">Already there</span>{% elif o.action == "failed" %}<span class="badge bad">Failed</span>{% else %}<span class="badge">Skipped</span>{% endif %}
+{% if o.detail %}<div class="muted" style="font-size:12px">{{ o.detail }}</div>{% endif %}</td></tr>{% endfor %}
+</table></div>{% endif %}
+<div class="callout">These accounts need to exist in your Campfire chart of accounts before Lantern can post.
+{% if connected %}<b>Create in Campfire</b> adds the ones {{ connected.tenant_name }} doesn't have yet and matches the rest by number. It never changes an account that's already there.
+{% else %}Connect a Campfire workspace to create them from here, or add them in Campfire with the CSV.{% endif %}
+Leave the number blank for an account you already have.</div>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post">
 <div class="panel"><div class="wide"><table>

@@ -31,22 +31,32 @@ FUNDS = [
 
 ACCOUNT_ROLES = [
     # role, section, label, what posts here, Campfire account type, suggested number, suggested name
-    ("cash", "Assets", "Endowment cash", "Gifts received and distributions paid", "Asset", "101000", "Cash - Endowment"),
-    ("pledges_receivable", "Assets", "Pledges receivable", "Pledge installments not yet paid (from the pledge contract's invoices)", "Asset", "125000", "Pledges Receivable"),
-    ("pledge_discount", "Assets", "Discount on pledges", "Present-value discount on pledges due after one year (contra asset)", "Asset", "125100", "Discount on Pledges Receivable"),
-    ("investments", "Assets", "Investments in pools", "Each fund's value in its pool: contributions, gains and losses, fees", "Asset", "140000", "Investments in Pools"),
-    ("daf_payable", "Liabilities", "DAF payable", "Pass-through funds held for donor-advised funds", "Liability", "215000", "DAF Payable"),
-    ("na_without", "Net assets", "Without donor restrictions", "Board-designated (quasi-endowment) funds", "Equity", "310000", "Net Assets Without Donor Restrictions"),
-    ("na_temporary", "Net assets", "With donor restrictions - temporary", "Temporarily restricted funds", "Equity", "320000", "Net Assets With Donor Restrictions - Temporary"),
-    ("na_perpetual", "Net assets", "With donor restrictions - perpetual", "Permanently restricted endowment corpus", "Equity", "330000", "Net Assets With Donor Restrictions - Perpetual"),
-    ("contributions", "Revenue", "Contributions", "Gifts and the present value of new pledges", "Revenue", "410000", "Contributions"),
-    ("investment_income", "Revenue", "Investment income", "Interest and dividends allocated from pools", "Revenue", "420000", "Investment Income"),
+    ("cash", "Assets", "Endowment cash", "Gifts received and distributions paid", "Asset", "10100", "Cash - Endowment"),
+    ("pledges_receivable", "Assets", "Pledges receivable", "Pledge installments not yet paid (from the pledge contract's invoices)", "Asset", "12500", "Pledges Receivable"),
+    ("pledge_discount", "Assets", "Discount on pledges", "Present-value discount on pledges due after one year (contra asset)", "Asset", "12510", "Discount on Pledges Receivable"),
+    ("investments", "Assets", "Investments in pools", "Each fund's value in its pool: contributions, gains and losses, fees", "Asset", "14000", "Investments in Pools"),
+    ("daf_payable", "Liabilities", "DAF payable", "Pass-through funds held for donor-advised funds", "Liability", "21500", "DAF Payable"),
+    ("na_without", "Net assets", "Without donor restrictions", "Board-designated (quasi-endowment) funds", "Equity", "31000", "Net Assets Without Donor Restrictions"),
+    ("na_temporary", "Net assets", "With donor restrictions - temporary", "Temporarily restricted funds", "Equity", "32000", "Net Assets With Donor Restrictions - Temporary"),
+    ("na_perpetual", "Net assets", "With donor restrictions - perpetual", "Permanently restricted endowment corpus", "Equity", "33000", "Net Assets With Donor Restrictions - Perpetual"),
+    ("contributions", "Revenue", "Contributions", "Gifts and the present value of new pledges", "Revenue", "41000", "Contributions"),
+    ("investment_income", "Revenue", "Investment income", "Interest and dividends allocated from pools", "Revenue", "42000", "Investment Income"),
     ("realized_gl", "Revenue", "Realized gain/loss", "Gains and losses on sales", "Revenue", "", "Realized Gain/Loss (existing account)"),
     ("unrealized_gl", "Revenue", "Unrealized gain/loss", "Change in pool value from each valuation", "Revenue", "", "Unrealized Gain/Loss (existing account)"),
-    ("mgmt_fees", "Expenses", "Management fees", "Investment manager fees from each valuation", "Expense", "510000", "Management Fees"),
-    ("other_fees", "Expenses", "Admin and other fees", "Custody, audit and admin fees, and the operating fund's admin fee", "Expense", "520000", "Admin Fees"),
-    ("distributions", "Expenses", "Endowment distributions", "Approved spending from a fund", "Expense", "530000", "Endowment Distributions"),
+    ("mgmt_fees", "Expenses", "Management fees", "Investment manager fees from each valuation", "Expense", "51000", "Management Fees"),
+    ("other_fees", "Expenses", "Admin and other fees", "Custody, audit and admin fees, and the operating fund's admin fee", "Expense", "52000", "Admin Fees"),
+    ("distributions", "Expenses", "Endowment distributions", "Approved spending from a fund", "Expense", "53000", "Endowment Distributions"),
 ]
+
+
+# The first defaults had six digits. Move a role still on its old default to the new one.
+OLD_DEFAULTS = {
+    "cash": "101000", "pledges_receivable": "125000", "pledge_discount": "125100",
+    "investments": "140000", "daf_payable": "215000", "na_without": "310000",
+    "na_temporary": "320000", "na_perpetual": "330000", "contributions": "410000",
+    "investment_income": "420000", "mgmt_fees": "510000", "other_fees": "520000",
+    "distributions": "530000",
+}
 
 
 def seed(conn) -> None:
@@ -61,6 +71,12 @@ def seed(conn) -> None:
             """,
             (role, i, section, label, desc, kind, number or None, name),
         )
+        if role in OLD_DEFAULTS:
+            conn.execute(
+                "UPDATE account_role SET number = %s, campfire_account_id = NULL, updated_at = now()"
+                " WHERE role = %s AND number = %s",
+                (number, role, OLD_DEFAULTS[role]),
+            )
     for name, unitized, tag in POOLS:
         conn.execute(
             "INSERT INTO pool (name, unitized, campfire_tag_id) VALUES (%s, %s, %s) "

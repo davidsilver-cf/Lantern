@@ -25,6 +25,7 @@ from . import pools as pool_math
 from . import spending
 from . import statements as stmt
 from . import vendors as vendor_sync
+from . import coa
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -1414,8 +1415,10 @@ NET_ASSET_ROLE = {"permanent": "na_perpetual", "temporary": "na_temporary", "boa
                   "pass_through": "daf_payable"}
 
 
-def account_page(request: Request, conn, error=None, saved=False, status_code=200, overrides=None):
+def account_page(request: Request, conn, error=None, saved=False, status_code=200, overrides=None, pushed=None):
     roles = rows(conn, "SELECT * FROM account_role ORDER BY sort")
+    connected = rows(conn, "SELECT tenant_id, tenant_name, scopes FROM campfire_connection "
+                           "WHERE revoked_at IS NULL ORDER BY connected_at DESC LIMIT 1")
     if overrides:
         for r in roles:
             r["number"], r["name"] = overrides.get(r["role"], (r["number"], r["name"]))
@@ -1426,8 +1429,32 @@ def account_page(request: Request, conn, error=None, saved=False, status_code=20
         JOIN account_role r ON r.role = pa.role ORDER BY p.name, r.sort
     """)
     return render(request, "accounts.html", status_code=status_code, nav="accounts", roles=roles,
-                  pool_overrides=overrides_list,
-                  restrictions=restrictions, error=error, saved=saved)
+                  pool_overrides=overrides_list, connected=connected[0] if connected else None,
+                  restrictions=restrictions, error=error, saved=saved, pushed=pushed)
+
+
+@staff.post("/setup/accounts/push")
+def accounts_push(request: Request):
+    """Create Lantern's accounts in the connected Campfire workspace (asks nothing to be deleted)."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    with db(request) as conn:
+        found = rows(conn, "SELECT tenant_id, scopes FROM campfire_connection WHERE revoked_at IS NULL "
+                           "ORDER BY connected_at DESC LIMIT 1")
+        if not found:
+            return account_page(request, conn, status_code=409,
+                                error="Connect a Campfire workspace first, on the Campfire connection page.")
+        if "accounts:write" not in found[0]["scopes"].split():
+            return account_page(request, conn, status_code=409, error=(
+                "Lantern's Campfire connection can't create accounts yet. In Campfire, add the Accounts "
+                "write permission to the Lantern app (and promote the draft), then log in with Campfire "
+                "or reconnect so Lantern gets it."))
+        try:
+            pushed = coa.push(conn, campfire_client(found[0]["tenant_id"]))
+        except (coa.CoaError, oauth.OAuthError) as exc:
+            return account_page(request, conn, status_code=502, error=str(exc))
+        return account_page(request, conn, pushed=pushed)
 
 
 @staff.get("/setup/accounts", response_class=HTMLResponse)
@@ -1462,8 +1489,10 @@ async def accounts_save(request: Request):
             return account_page(request, conn, error=error, status_code=400, overrides=values)
         for role, (number, name) in values.items():
             conn.execute(
-                "UPDATE account_role SET number = %s, name = %s, updated_at = now() WHERE role = %s",
-                (number or None, name, role),
+                "UPDATE account_role SET number = %s, name = %s, updated_at = now(),"
+                " campfire_account_id = CASE WHEN number IS NOT DISTINCT FROM %s THEN campfire_account_id END"
+                " WHERE role = %s",
+                (number or None, name, number or None, role),
             )
     return RedirectResponse("/setup/accounts?saved=1", status_code=303)
 
