@@ -6,8 +6,8 @@
 <div class="panel"><h2>Valuation summary</h2>{{ summary(summary_, pool.unitized) }}</div>
 <div class="panel"><h2>Allocated to funds</h2><div class="wide">{{ funds_table(allocs, pool.unitized) }}</div></div>
 <div class="panel"><h2>Allocated to donors</h2>
-<p class="muted">Within each fund, a donor's share follows their total gifts to that fund up to {{ val.period_end }}.</p>
-{% if donor_rows %}<table><tr><th>Fund</th><th>Donor</th><th class="num">Share of fund</th><th class="num">Net change</th><th class="num">Value</th></tr>
-{% for d in donor_rows %}<tr><td>{{ d.fund }}</td><td><a href="/donors/{{ d.donor_id }}">{{ d.donor }}</a></td><td class="num">{{ d.share|pct }}</td><td class="num">{{ d.gain|signed }}</td><td class="num">{{ d.value|money }}</td></tr>{% endfor %}</table>
+<p class="muted">{% if pool.unitized %}Each gift bought shares at the beginning NAV per share of the period it came in. A donor owns their shares as a percent of the pool's shares.{% else %}A donor owns a percent of the fund: their value at the last valuation plus their gifts since, as a share of the fund.{% endif %}</p>
+{% if donor_rows %}<table><tr><th>Donor</th><th>Fund</th>{% if pool.unitized %}<th class="num">Shares owned</th>{% endif %}<th class="num">{{ "% of pool shares" if pool.unitized else "% of fund" }}</th><th class="num">Net change</th><th class="num">Value</th></tr>
+{% for d in donor_rows %}<tr><td><a href="/donors/{{ d.donor_id }}">{{ d.donor }}</a></td><td>{{ d.fund }}</td>{% if pool.unitized %}<td class="num">{{ d.units|units }}</td>{% endif %}<td class="num">{{ d.pct|pct }}</td><td class="num">{{ d.gain|signed }}</td><td class="num">{{ d.value|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No gifts to these funds yet.</p>{% endif %}</div>
 {% endblock %}

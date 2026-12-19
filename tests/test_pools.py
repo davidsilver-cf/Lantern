@@ -76,3 +76,28 @@ def test_fees_and_unrealized_roll_forward_and_allocate():
 def test_negative_fee_rejected():
     with pytest.raises(ValueError):
         allocate({1: Holding(D("1"), D("1"))}, {}, D("1"), unitized=True, management_fee=D("-1"))
+
+
+def test_fund_ownership_rolls_forward():
+    from app.pools import FundPeriod, fund_ownership
+    periods = [
+        # Donor 1 gives 100k; the fund grows 10%.
+        FundPeriod(D("0"), D("100000"), D("0"), D("110000"), D("10000"), {1: D("100000")}),
+        # Donor 2 gives 110k, so each now owns half; the fund grows to 230k.
+        FundPeriod(D("110000"), D("110000"), D("0"), D("230000"), D("10000"), {2: D("110000")}),
+    ]
+    out = fund_ownership(periods)
+    assert out[1][0] == D("0.5") and out[2][0] == D("0.5")
+    assert out[1][2] + out[2][2] == D("230000")
+    # By gifts alone donor 1 would own 100/210; ownership follows value, not gifts.
+    assert out[1][2] == D("115000.00")
+
+
+def test_fund_ownership_distributions_reduce_stakes_evenly():
+    from app.pools import FundPeriod, fund_ownership
+    periods = [
+        FundPeriod(D("0"), D("300"), D("0"), D("300"), D("0"), {1: D("100"), 2: D("200")}),
+        FundPeriod(D("300"), D("0"), D("30"), D("270"), D("0"), {}),
+    ]
+    out = fund_ownership(periods)
+    assert out[1][2] == D("90.00") and out[2][2] == D("180.00")

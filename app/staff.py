@@ -706,20 +706,61 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int):
             SELECT a.*, f.number || ' ' || f.name AS fund FROM pool_allocation a JOIN fund f ON f.id = a.fund_id
             WHERE a.valuation_id = %s ORDER BY f.number
         """, (vid,))
-        gifts = rows(conn, """
-            SELECT g.fund_id, g.donor_id, d.name AS donor, sum(g.amount) AS given
-            FROM gift g JOIN donor d ON d.id = g.donor_id
-            WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
-            GROUP BY g.fund_id, g.donor_id, d.name
-        """, (val["period_end"], [a["fund_id"] for a in allocs]))
+        fund_ids = [a["fund_id"] for a in allocs]
+        if pool["unitized"]:
+            # Each gift bought shares at the beginning NAV of the period it entered the pool.
+            gifts = rows(conn, """
+                SELECT g.fund_id, g.donor_id, d.name AS donor, sum(g.amount / v.unit_value_begin) AS weight
+                FROM gift g JOIN donor d ON d.id = g.donor_id
+                JOIN LATERAL (SELECT unit_value_begin FROM pool_valuation v
+                              WHERE v.pool_id = %s AND v.period_end >= g.gift_date
+                              ORDER BY v.period_end LIMIT 1) v ON TRUE
+                WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
+                GROUP BY g.fund_id, g.donor_id, d.name
+            """, (pool_id, val["period_end"], fund_ids))
+        else:
+            # Each gift belongs to the first valuation on or after its date.
+            gifts = rows(conn, """
+                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, sum(g.amount) AS amount
+                FROM gift g JOIN donor d ON d.id = g.donor_id
+                JOIN LATERAL (SELECT id FROM pool_valuation v
+                              WHERE v.pool_id = %s AND v.period_end >= g.gift_date
+                              ORDER BY v.period_end LIMIT 1) v ON TRUE
+                WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
+                GROUP BY g.fund_id, g.donor_id, d.name, v.id
+            """, (pool_id, val["period_end"], fund_ids))
+            history = rows(conn, """
+                SELECT a.*, v.id AS valuation_id FROM pool_allocation a
+                JOIN pool_valuation v ON v.id = a.valuation_id
+                WHERE v.pool_id = %s AND v.period_end <= %s ORDER BY v.period_end
+            """, (pool_id, val["period_end"]))
     donor_rows = []
+    total_units = val["total_units"] or Decimal(0)
     for a in allocs:
-        by_donor = {g["donor_id"]: g["given"] for g in gifts if g["fund_id"] == a["fund_id"]}
         names = {g["donor_id"]: g["donor"] for g in gifts if g["fund_id"] == a["fund_id"]}
-        shares = pool_math.donor_shares(a["closing_balance"], a["gain"], by_donor)
+        if pool["unitized"]:
+            # Percent of shares owned: a donor holds the fund's shares in proportion to the shares their gifts bought.
+            bought = {g["donor_id"]: g["weight"] for g in gifts if g["fund_id"] == a["fund_id"]}
+            shares = pool_math.donor_shares(a["closing_balance"], a["gain"], bought)
+        else:
+            # Percent ownership of the fund, rolled forward valuation by valuation.
+            periods = [
+                pool_math.FundPeriod(
+                    h["opening_balance"], h["contributions"], h["distributions"], h["closing_balance"], h["gain"],
+                    {g["donor_id"]: g["amount"] for g in gifts
+                     if g["fund_id"] == a["fund_id"] and g["valuation_id"] == h["valuation_id"]},
+                )
+                for h in history if h["fund_id"] == a["fund_id"]
+            ]
+            shares = pool_math.fund_ownership(periods)
         for d, (share, gain, value) in sorted(shares.items(), key=lambda kv: -kv[1][2]):
-            donor_rows.append({"fund": a["fund"], "donor_id": d, "donor": names[d], "share": share,
-                               "gain": gain, "value": value})
+            row = {"fund": a["fund"], "donor_id": d, "donor": names[d], "share": share, "gain": gain, "value": value}
+            if pool["unitized"]:
+                row["units"] = a["units"] * share
+                row["pct"] = row["units"] / total_units if total_units else Decimal(0)
+            else:
+                row["pct"] = share
+            donor_rows.append(row)
     base = val["opening_value"] + val["net_flows"]
     summary = SimpleNamespace(
         opening_value=val["opening_value"], contributions=val["contributions"],
