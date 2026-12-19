@@ -46,6 +46,7 @@ Sign in at `/login` with the `ADMIN_TOKEN` value (Render shows it in the service
 - **Gifts**: staff entry of checks, wires and stock, optionally against a pledge; each gift gets a printable receipt.
 - **Pledges**: installment schedule with present value (installments due more than a year out are discounted at a rate fixed when the pledge is made, ASC 958-310).
 - **Distributions**: spending requests per fund, saved as drafts or submitted for approval.
+- **Account setup**: the Campfire GL account for each kind of posting (cash, pledges receivable and discount, investments in pools, DAF payable, the three net asset classes, contributions, investment income, realized and unrealized gain/loss, fees, distributions), seeded with the plan's suggested numbers. A CSV download lists the accounts to create in Campfire. Fund restrictions map to the net asset accounts.
 - **Campfire connection**: app credential status, redirect URL, connect button.
 
 Nothing is posted to Campfire yet: records show "Not posted" until posting is built.
