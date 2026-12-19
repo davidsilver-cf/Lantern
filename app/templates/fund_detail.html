@@ -37,7 +37,17 @@
 <table><tr><th>Period end</th><th class="num">Fund value</th></tr>
 {% for d, v in spend.rows %}<tr><td>{{ d }}</td><td class="num">{% if v is none %}<span class="muted">Not invested yet, left out</span>{% else %}{{ v|money }}{% endif %}</td></tr>{% endfor %}
 <tr class="total"><td>Average{% if spend.missing %} of {{ spend.rows|length - spend.missing }} values{% endif %}</td><td class="num">{{ spend.average|money if spend.average is not none else "—" }}</td></tr>
-<tr class="total"><td>Spendable at {{ fund.spend_rate|pct }}</td><td class="num">{{ spend.amount|money if spend.amount is not none else "—" }}</td></tr></table>
+{% if spend.average is not none %}
+<tr><td>Spend rate × average ({{ fund.spend_rate|pct }})</td><td class="num">{{ spend.base_amount|money }}</td></tr>
+{% if spend.underwater and policy.underwater != 'spend' %}<tr><td>Underwater: {{ "spending paused" if policy.underwater == 'pause' else "spend at " ~ (policy.underwater_rate|pct) }}</td><td class="num">{{ (spend.total_draw - spend.base_amount if policy.fee_mode == 'included' else spend.amount - spend.base_amount)|signed }}</td></tr>{% endif %}
+{% if spend.fee %}<tr><td>Admin fee to the operating fund ({{ policy.fee_rate|pct }}, {{ "included" if policy.fee_mode == 'included' else "added on top" }})</td><td class="num">{{ ("−" ~ (spend.fee|money)) if policy.fee_mode == 'included' else spend.fee|money }}</td></tr>{% endif %}
+<tr class="total"><td>Spendable for the fund's purpose</td><td class="num">{{ spend.amount|money }}</td></tr>
+{% if spend.fee %}<tr><td class="muted">Total drawn from the fund</td><td class="num muted">{{ spend.total_draw|money }}</td></tr>{% endif %}
+{% endif %}</table>
+{% if spend.underwater is not none or spend.note %}<div class="callout {{ 'warn' if spend.underwater else 'ok' }}" style="margin-top:12px">
+{% if spend.note %}{{ spend.note }}{% elif spend.underwater %}<strong>Underwater.</strong> On {{ spend.test_date }} the fund was worth {{ spend.test_value|money }}, {{ spend.shortfall|money }} below its historic gift value of {{ spend.historic_value|money }}. {% if policy.underwater == 'pause' %}Spending is paused until it recovers.{% elif policy.underwater == 'reduce' %}It spends at {{ policy.underwater_rate|pct }} until it recovers.{% else %}The policy is to spend as usual; the board should document that this is prudent.{% endif %}
+{% else %}Not underwater. On {{ spend.test_date }} the fund was worth {{ spend.test_value|money }}, above its historic gift value of {{ spend.historic_value|money }}.{% endif %}
+</div>{% endif %}
 {% if spend.average is none %}<p class="muted">The fund had no value in a pool during the window, so there is nothing to spend yet.</p>{% endif %}
 </div>
 <div class="panel"><h2>Distribution requests</h2>

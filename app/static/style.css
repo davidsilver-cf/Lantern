@@ -138,3 +138,4 @@ fieldset.policy p { margin: 0; }
 details.adb { border-top: 1px solid var(--line, #e8e4da); padding: 10px 0; }
 details.adb summary { cursor: pointer; }
 details.adb table { margin-top: 8px; }
+.callout.ok { background: var(--surface-2, #f6f4ee); border-color: var(--line, #e8e4da); color: inherit; }

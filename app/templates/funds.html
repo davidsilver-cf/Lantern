@@ -8,7 +8,7 @@
 {% for f in funds %}<tr>
   <td><a href="/funds/{{ f.id }}">{{ f.number }} {{ f.name }}</a>{% if f.is_operating %} <span class="badge accent">Operating</span>{% endif %}</td>
   <td>{{ RESTRICTIONS[f.restriction] }}</td><td>{{ f.pool or "" }}</td>
-  <td>{{ f.spend_rate|pct }} of {{ f.spend_periods }}-{{ "quarter" if f.spend_unit == "quarter" else "month" }} average{% if f.spend_lag_months %} · {{ f.spend_lag_months }}-month delay{% endif %}</td><td class="num">{{ f.given|money }}</td><td class="num">{{ f.distributed|money }}</td>
+  <td>{{ f.spend_rate|pct }} of {{ f.spend_periods }}-{{ "quarter" if f.spend_unit == "quarter" else "month" }} average{% if f.spend_lag_months %} · {{ f.spend_lag_months }}-month delay{% endif %}{% if f.admin_fee_rate %} · {{ f.admin_fee_rate|pct }} fee{% endif %}{% if f.underwater_rule != 'spend' and f.restriction in UNDERWATER_RESTRICTIONS %} · {{ "pause" if f.underwater_rule == 'pause' else (f.underwater_rate|pct) }} if underwater{% endif %}</td><td class="num">{{ f.given|money }}</td><td class="num">{{ f.distributed|money }}</td>
 </tr>{% endfor %}
 </table></div>
 {% endblock %}

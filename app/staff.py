@@ -82,7 +82,8 @@ def ratio_fmt(x) -> str:
 
 TEMPLATES.env.filters["ratio"] = ratio_fmt
 TEMPLATES.env.globals.update(
-    RESTRICTIONS=RESTRICTIONS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS,
+    RESTRICTIONS=RESTRICTIONS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS, UNDERWATER_RULES=spending.UNDERWATER_RULES,
+    FEE_MODES=spending.FEE_MODES, UNDERWATER_RESTRICTIONS=spending.UNDERWATER_RESTRICTIONS,
     FREQUENCIES=FREQUENCIES, VALUATION_FREQ=VALUATION_FREQ, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
     STATEMENT_LABELS=stmt.LABELS, STATEMENT_TARGET=STATEMENT_TARGET,
 )
@@ -232,7 +233,10 @@ def fy_end_month(conn) -> int:
 
 
 def fund_policy(fund: dict) -> spending.Policy:
-    return spending.Policy(fund["spend_rate"], fund["spend_periods"], fund["spend_unit"], fund["spend_lag_months"])
+    return spending.Policy(fund["spend_rate"], fund["spend_periods"], fund["spend_unit"], fund["spend_lag_months"],
+                           underwater=fund.get("underwater_rule") or "spend", underwater_rate=fund.get("underwater_rate"),
+                           fee_rate=fund.get("admin_fee_rate") or Decimal(0),
+                           fee_mode=fund.get("admin_fee_mode") or "included")
 
 
 def fund_spending(conn, fund: dict, today: date | None = None) -> tuple[spending.Policy, spending.Result]:
@@ -242,8 +246,11 @@ def fund_spending(conn, fund: dict, today: date | None = None) -> tuple[spending
         WHERE a.fund_id = %s ORDER BY v.period_end
     """, (fund["id"],))]
     start, end = spending.fiscal_year(today or date.today(), fy_end_month(conn))
+    gifts = [(r["gift_date"], r["amount"]) for r in rows(conn, "SELECT gift_date, amount FROM gift WHERE fund_id = %s",
+                                                         (fund["id"],))]
     policy = fund_policy(fund)
-    return policy, spending.compute(policy, history, start, end)
+    return policy, spending.compute(policy, history, start, end, gifts=gifts, restriction=fund["restriction"],
+                                    is_operating=fund["is_operating"])
 
 
 @staff.post("/settings/fiscal-year")
@@ -359,9 +366,21 @@ def fund_edit(
     name: str = Form(...), restriction: str = Form(...), spend_rate: str = Form(...),
     spend_periods: str = Form(...), spend_unit: str = Form(...), spend_lag_months: str = Form("0"),
     pool_id: int = Form(...), is_operating: str | None = Form(None),
+    underwater_rule: str = Form("spend"), underwater_rate: str = Form(""),
+    admin_fee_rate: str = Form("0"), admin_fee_mode: str = Form("included"),
 ):
     form = {"name": name, "restriction": restriction, "spend_unit": spend_unit, "pool_id": pool_id,
-            "is_operating": bool(is_operating)}
+            "is_operating": bool(is_operating), "underwater_rule": underwater_rule, "admin_fee_mode": admin_fee_mode}
+
+    def pct_field(raw: str, label: str, upper: str) -> Decimal:
+        try:
+            v = Decimal(raw.strip().rstrip("%").strip() or "0") / 100
+        except InvalidOperation:
+            raise ValueError(f"{label} must be a number, for example 0.5") from None
+        if not Decimal(0) <= v <= Decimal(upper):
+            raise ValueError(f"{label} must be between 0% and {Decimal(upper) * 100:g}%")
+        return v
+
     try:
         if restriction not in RESTRICTIONS:
             raise ValueError("Pick a restriction from the list")
@@ -377,20 +396,36 @@ def fund_edit(
             raise ValueError("The spend basis length must be a whole number from 1 to 60")
         if not spend_lag_months.strip().isdigit() or not 0 <= int(spend_lag_months) <= 24:
             raise ValueError("The delay must be a whole number of months from 0 to 24")
+        if underwater_rule not in spending.UNDERWATER_RULES:
+            raise ValueError("Pick what happens when the fund is underwater")
+        uw_rate = None
+        if underwater_rule == "reduce":
+            if not underwater_rate.strip():
+                raise ValueError("Enter the lower spend rate to use when the fund is underwater")
+            uw_rate = pct_field(underwater_rate, "The underwater spend rate", "0.2")
+            if uw_rate >= rate:
+                raise ValueError("The underwater spend rate should be lower than the normal spend rate")
+        if admin_fee_mode not in spending.FEE_MODES:
+            raise ValueError("Pick whether the admin fee is included in or added to the spend rate")
+        fee_rate = pct_field(admin_fee_rate, "The admin fee", "0.05")
+        if admin_fee_mode == "included" and fee_rate > rate:
+            raise ValueError("An admin fee included in the spend rate can't be more than the spend rate")
     except ValueError as exc:
         with db(request) as conn:
             fund = one(conn, "SELECT * FROM fund WHERE id = %s", (fund_id,))
             pools = rows(conn, "SELECT * FROM pool ORDER BY name")
             fy_month = fy_end_month(conn)
-        fund.update(form, spend_periods=spend_periods, spend_lag_months=spend_lag_months, spend_rate_raw=spend_rate)
+        fund.update(form, spend_periods=spend_periods, spend_lag_months=spend_lag_months, spend_rate_raw=spend_rate,
+                    underwater_rate_raw=underwater_rate, admin_fee_rate_raw=admin_fee_rate)
         return render(request, "fund_form.html", status_code=400, nav="funds", fund=fund, pools=pools,
                       error=str(exc), fy_month=fy_month)
     with db(request) as conn:
         conn.execute("""
             UPDATE fund SET name = %s, restriction = %s, spend_rate = %s, spend_periods = %s, spend_unit = %s,
-                   spend_lag_months = %s, pool_id = %s, is_operating = %s WHERE id = %s
+                   spend_lag_months = %s, pool_id = %s, is_operating = %s, underwater_rule = %s,
+                   underwater_rate = %s, admin_fee_rate = %s, admin_fee_mode = %s WHERE id = %s
         """, (name.strip(), restriction, rate, int(spend_periods), spend_unit, int(spend_lag_months), pool_id,
-              bool(is_operating), fund_id))
+              bool(is_operating), underwater_rule, uw_rate, fee_rate, admin_fee_mode, fund_id))
     return RedirectResponse(f"/funds/{fund_id}", status_code=303)
 
 
