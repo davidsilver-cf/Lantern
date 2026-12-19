@@ -110,6 +110,10 @@ def test_page_signs_in_with_frame_cookie(conn, monkeypatch):
     with TestClient(app, base_url="https://testserver") as client:
         # Without a token, the dashboard asks for the staff sign-in.
         assert client.get("/", follow_redirects=False).headers["location"] == "/login"
+        # The sign-in page offers Log in with Campfire, which goes to Campfire's consent.
+        assert "Log in with Campfire" in client.get("/login").text
+        go = client.get("/login/campfire", follow_redirects=False)
+        assert go.status_code == 302 and "/ca/oauth/authorize?" in go.headers["location"]
 
         token = make()
         r = client.get(f"/funds?cf_ctx={token}&x=1", follow_redirects=False)

@@ -203,3 +203,8 @@ details.setup summary { cursor: pointer; }
 .brand-dot { color: var(--brand-dot); }
 .section-row td { background: var(--band); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); }
 .callout.saved { background: var(--ok-soft); border-color: var(--ok-line); color: var(--ok); }
+
+/* Log in with Campfire */
+.login .btn-campfire { display: block; text-align: center; margin: 14px 0 0; }
+.login .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; margin: 16px 0 10px; }
+.login .or::before, .login .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }

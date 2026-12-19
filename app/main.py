@@ -4,6 +4,7 @@ Routes
   GET /healthz          Render health check
   GET /oauth/connect    Admin only (?key=ADMIN_TOKEN): redirects to Campfire's consent screen
   GET /oauth/callback   Campfire redirects here with ?code&state
+  GET /login/campfire   Log in with Campfire (only for a workspace already connected)
   GET /oauth/status     Admin only: connected workspaces, no secrets
   GET /campfire/whoami  Admin only: calls Campfire with the stored token, to prove it works
 
@@ -138,10 +139,21 @@ def connect() -> RedirectResponse:
     return RedirectResponse(url, status_code=302)
 
 
+@app.get("/login/campfire")
+def login_with_campfire(request: Request):
+    """Log in with Campfire: Campfire's consent screen, then back to /oauth/callback."""
+    if not app.state.settings.campfire_configured:
+        return staff.render(request, "login.html", status_code=503,
+                            error="Log in with Campfire isn't set up yet. Use the staff key.")
+    with app.state.pool.connection() as conn:
+        url = oauth.begin_authorization(conn, app.state.settings, purpose="login")
+    return RedirectResponse(url, status_code=302)
+
+
 @app.get("/oauth/callback", response_class=HTMLResponse)
 def callback(
-    code: str | None = None, state: str | None = None, error: str | None = None
-) -> HTMLResponse:
+    request: Request, code: str | None = None, state: str | None = None, error: str | None = None
+):
     if error:
         raise HTTPException(status_code=400, detail=f"Campfire returned an error: {error}")
     if not code or not state:
@@ -149,7 +161,7 @@ def callback(
     require_campfire_app()
     try:
         with app.state.pool.connection() as conn:
-            tenant_id, tenant_name = oauth.complete_authorization(
+            done = oauth.complete_authorization(
                 conn,
                 app.state.http,
                 app.state.settings,
@@ -157,12 +169,18 @@ def callback(
                 state=state,
                 code=code,
             )
+    except oauth.LoginRefused as exc:
+        return staff.render(request, "login.html", status_code=403, error=str(exc))
     except oauth.OAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if done.purpose == "login":
+        resp = RedirectResponse("/", status_code=303)
+        staff.set_staff_cookie(resp, request)
+        return resp
     # tenant_name comes from Campfire; escape it before putting it in HTML.
     return HTMLResponse(
         f"<h1>Connected</h1><p>Lantern is connected to Campfire workspace "
-        f"<b>{escape(tenant_name)}</b> (id {tenant_id}). You can close this tab.</p>"
+        f"<b>{escape(done.tenant_name)}</b> (id {done.tenant_id}). You can close this tab.</p>"
     )
 
 

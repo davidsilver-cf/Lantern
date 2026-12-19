@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS oauth_pending (
     code_verifier  TEXT NOT NULL,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- "connect" (staff links a workspace) or "login" ("Log in with Campfire").
+ALTER TABLE oauth_pending ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'connect';
 
 -- One row per Campfire workspace (tenant) this engine is connected to.
 CREATE TABLE IF NOT EXISTS campfire_connection (

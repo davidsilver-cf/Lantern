@@ -32,6 +32,18 @@ class ConnectionRevoked(OAuthError):
     """The grant is gone; someone has to reconnect through /oauth/connect."""
 
 
+class LoginRefused(OAuthError):
+    """Log in with Campfire from a workspace that was never connected to Lantern."""
+
+
+@dataclass(frozen=True)
+class Authorized:
+    tenant_id: int
+    tenant_name: str
+    purpose: str  # "connect" or "login"
+    user_name: str = ""
+
+
 @dataclass(frozen=True)
 class TokenSet:
     access_token: str
@@ -56,13 +68,20 @@ def _parse_tokens(payload: dict) -> TokenSet:
         raise OAuthError(f"Token response missing {exc.args[0]}") from exc
 
 
-def begin_authorization(conn: psycopg.Connection, settings: Settings) -> str:
-    """Store a PKCE verifier under a fresh state and return Campfire's consent URL."""
+def begin_authorization(conn: psycopg.Connection, settings: Settings, purpose: str = "connect") -> str:
+    """Store a PKCE verifier under a fresh state and return Campfire's consent URL.
+
+    purpose "login" is "Log in with Campfire": the same consent, but the callback
+    signs the person in, and only for a workspace already connected to Lantern.
+    """
+    if purpose not in ("connect", "login"):
+        raise ValueError(purpose)
     state, verifier = new_state(), new_code_verifier()
     with conn.transaction():
         conn.execute("DELETE FROM oauth_pending WHERE created_at < %s", (_now() - PENDING_TTL,))
         conn.execute(
-            "INSERT INTO oauth_pending (state, code_verifier) VALUES (%s, %s)", (state, verifier)
+            "INSERT INTO oauth_pending (state, code_verifier, purpose) VALUES (%s, %s, %s)",
+            (state, verifier, purpose),
         )
     query = urlencode(
         {
@@ -94,14 +113,15 @@ def _token_request(http: httpx.Client, settings: Settings, data: dict) -> TokenS
     return _parse_tokens(resp.json())
 
 
-def _whoami(http: httpx.Client, access_token: str) -> tuple[int, str]:
+def _whoami(http: httpx.Client, access_token: str) -> tuple[int, str, str]:
     resp = http.get(
         f"{CAMPFIRE_API_BASE}{WHOAMI_PATH}", headers={"Authorization": f"Bearer {access_token}"}
     )
     if resp.status_code != 200:
         raise OAuthError(f"Could not read the connected workspace ({resp.status_code})")
-    tenant = resp.json()["tenant"]
-    return int(tenant["id"]), str(tenant["name"])
+    body = resp.json()
+    tenant = body["tenant"]
+    return int(tenant["id"]), str(tenant["name"]), str(body.get("name") or body.get("email") or "")
 
 
 def complete_authorization(
@@ -112,11 +132,17 @@ def complete_authorization(
     *,
     state: str,
     code: str,
-) -> tuple[int, str]:
-    """Exchange the code, find the workspace, and save the encrypted tokens."""
+) -> Authorized:
+    """Exchange the code, find the workspace, and save the encrypted tokens.
+
+    Authorizing again replaces the app's earlier tokens in Campfire, so a login
+    saves the new pair too. A login from a workspace Lantern has never been
+    connected to is refused, and nothing is saved.
+    """
     with conn.transaction():
         row = conn.execute(
-            "DELETE FROM oauth_pending WHERE state = %s AND created_at >= %s RETURNING code_verifier",
+            "DELETE FROM oauth_pending WHERE state = %s AND created_at >= %s"
+            " RETURNING code_verifier, purpose",
             (state, _now() - PENDING_TTL),
         ).fetchone()
     if row is None:
@@ -132,7 +158,14 @@ def complete_authorization(
             "code_verifier": row[0],
         },
     )
-    tenant_id, tenant_name = _whoami(http, tokens.access_token)
+    tenant_id, tenant_name, user_name = _whoami(http, tokens.access_token)
+    purpose = row[1]
+    if purpose == "login" and conn.execute(
+        "SELECT 1 FROM campfire_connection WHERE tenant_id = %s", (tenant_id,)
+    ).fetchone() is None:
+        raise LoginRefused(
+            f"{tenant_name} isn't connected to Lantern. Sign in with the staff key and connect it first."
+        )
     now = _now()
     with conn.transaction():
         conn.execute(
@@ -163,7 +196,7 @@ def complete_authorization(
                 now,
             ),
         )
-    return tenant_id, tenant_name
+    return Authorized(tenant_id, tenant_name, purpose, user_name)
 
 
 def get_access_token(

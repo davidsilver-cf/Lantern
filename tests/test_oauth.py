@@ -75,7 +75,7 @@ class FakeCampfire:
 @pytest.fixture
 def conn():
     with psycopg.connect(DB_URL, autocommit=True) as c:
-        c.execute("DROP TABLE IF EXISTS oauth_pending, campfire_connection")
+        c.execute("DROP TABLE IF EXISTS oauth_pending, campfire_connection, cf_ctx_seen")
         c.execute(SCHEMA)
         yield c
 
@@ -100,9 +100,8 @@ def _connect(conn, http) -> None:
         "SELECT code_verifier FROM oauth_pending WHERE state = %s", (q["state"],)
     ).fetchone()[0]
     assert code_challenge(verifier) == q["code_challenge"]
-    assert oauth.complete_authorization(
-        conn, http, SETTINGS, CIPHER, state=q["state"], code="abc"
-    ) == (46933, "DS - Lantern")
+    done = oauth.complete_authorization(conn, http, SETTINGS, CIPHER, state=q["state"], code="abc")
+    assert (done.tenant_id, done.tenant_name, done.purpose) == (46933, "DS - Lantern", "connect")
 
 
 def test_code_challenge_matches_rfc7636_example():
@@ -199,3 +198,28 @@ def test_client_refreshes_once_on_401_and_backs_off_on_429():
     assert seen == ["Bearer old", "Bearer new", "Bearer new"]
     assert slept == [2.0]
     assert json.dumps(forced) == "[false, true, true]"
+
+
+def _login(conn, http):
+    url = oauth.begin_authorization(conn, SETTINGS, purpose="login")
+    state = parse_qs(urlparse(url).query)["state"][0]
+    return oauth.complete_authorization(conn, http, SETTINGS, CIPHER, state=state, code="abc")
+
+
+@needs_db
+def test_login_refused_for_a_workspace_never_connected(conn, http):
+    with pytest.raises(oauth.LoginRefused, match="isn't connected"):
+        _login(conn, http)
+    # Nothing saved, state used up.
+    assert conn.execute("SELECT count(*) FROM campfire_connection").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM oauth_pending").fetchone()[0] == 0
+
+
+@needs_db
+def test_login_for_connected_workspace_saves_the_new_tokens(conn, http):
+    _connect(conn, http)
+    before = conn.execute("SELECT refresh_token_enc FROM campfire_connection").fetchone()[0]
+    done = _login(conn, http)
+    assert (done.purpose, done.tenant_id) == ("login", 46933)
+    after = conn.execute("SELECT refresh_token_enc FROM campfire_connection").fetchone()[0]
+    assert CIPHER.decrypt(after) != CIPHER.decrypt(before)
