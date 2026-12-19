@@ -19,6 +19,10 @@
   </div>
   <label>Ending valuation ($) <span class="hint">Market value at period end, after fees, from the custodian or manager statement</span><input name="market_value" value="{{ form.market_value or '' }}" inputmode="decimal" required></label>
   <div class="row">
+    <label>Income ($) <span class="hint">Dividends and interest</span><input name="income" value="{{ form.income or '' }}" inputmode="decimal" placeholder="0.00"></label>
+    <label>Realized gain/loss ($) <span class="hint">Enter a loss as negative</span><input name="realized_gl" value="{{ form.realized_gl or '' }}" inputmode="decimal" placeholder="0.00"></label>
+  </div>
+  <div class="row">
     <label>Management fee ($)<input name="management_fee" value="{{ form.management_fee or '' }}" inputmode="decimal" placeholder="0.00"></label>
     <label>Other fees ($) <span class="hint">Custody, audit, admin</span><input name="other_fees" value="{{ form.other_fees or '' }}" inputmode="decimal" placeholder="0.00"></label>
   </div>
@@ -43,8 +47,8 @@
 {% else %}<p class="muted">Not valued yet. The first valuation brings in every gift to this pool's funds up to its date.</p>{% endif %}</div>
 
 <div class="panel"><h2>Valuation history</h2>
-{% if history %}<table><tr><th>Period end</th><th>Frequency</th><th class="num">Beginning</th><th class="num">Contributions</th><th class="num">Unrealized G/L</th><th class="num">Fees</th><th class="num">Ending</th>{% if pool.unitized %}<th class="num">NAV/share</th>{% endif %}<th>Campfire</th></tr>
-{% for v in history %}<tr><td><a href="/pools/{{ pool.id }}/valuations/{{ v.id }}">{{ v.period_end }}</a></td><td>{{ VALUATION_FREQ[v.frequency] }}</td><td class="num">{{ v.opening_value|money }}</td><td class="num">{{ v.net_flows|signed }}</td><td class="num">{{ v.unrealized_gl|signed }}</td><td class="num">{{ (v.management_fee + v.other_fees)|money }}</td><td class="num">{{ v.market_value|money }}</td>{% if pool.unitized %}<td class="num">{{ "$%.4f"|format(v.unit_value or 0) }}</td>{% endif %}
+{% if history %}<table><tr><th>Period end</th><th>Frequency</th><th class="num">Beginning</th><th class="num">Contributions</th><th class="num">Income</th><th class="num">Realized G/L</th><th class="num">Unrealized G/L</th><th class="num">Fees</th><th class="num">Ending</th>{% if pool.unitized %}<th class="num">NAV/share</th>{% endif %}<th>Campfire</th></tr>
+{% for v in history %}<tr><td><a href="/pools/{{ pool.id }}/valuations/{{ v.id }}">{{ v.period_end }}</a></td><td>{{ VALUATION_FREQ[v.frequency] }}</td><td class="num">{{ v.opening_value|money }}</td><td class="num">{{ v.net_flows|signed }}</td><td class="num">{{ v.income|signed }}</td><td class="num">{{ v.realized_gl|signed }}</td><td class="num">{{ v.unrealized_gl|signed }}</td><td class="num">{{ (v.management_fee + v.other_fees)|money }}</td><td class="num">{{ v.market_value|money }}</td>{% if pool.unitized %}<td class="num">{{ "$%.4f"|format(v.unit_value or 0) }}</td>{% endif %}
 <td>{% if v.campfire_je_id %}<span class="badge ok">Posted</span>{% else %}<span class="badge">Not posted</span>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No valuations yet.</p>{% endif %}</div>
 {% endblock %}

@@ -127,14 +127,16 @@ def parse_amount(raw: str, label: str = "Amount") -> Decimal:
     return value.quantize(Decimal("0.01"))
 
 
-def parse_money(raw: str, label: str) -> Decimal:
-    """A non-negative amount; blank means zero."""
-    cleaned = (raw or "").replace(",", "").replace("$", "").strip() or "0"
+def parse_money(raw: str, label: str, allow_negative: bool = False) -> Decimal:
+    """An amount; blank means zero. Negative only where allowed (a loss)."""
+    cleaned = (raw or "").replace(",", "").replace("$", "").replace("−", "-").strip() or "0"
+    if cleaned.startswith("(") and cleaned.endswith(")"):
+        cleaned = "-" + cleaned[1:-1]
     try:
         value = Decimal(cleaned)
     except InvalidOperation:
         raise ValueError(f"{label} must be a number") from None
-    if value < 0:
+    if value < 0 and not allow_negative:
         raise ValueError(f"{label} can't be negative")
     return value.quantize(Decimal("0.01"))
 
@@ -583,7 +585,8 @@ def latest_valuation(conn, pool_id: int, before: date | None = None) -> dict | N
 
 
 def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal,
-                      management_fee: Decimal = Decimal(0), other_fees: Decimal = Decimal(0)):
+                      management_fee: Decimal = Decimal(0), other_fees: Decimal = Decimal(0),
+                      realized: Decimal = Decimal(0), income: Decimal = Decimal(0)):
     prior = latest_valuation(conn, pool["id"], before=period_end)
     after = rows(conn, "SELECT 1 FROM pool_valuation WHERE pool_id = %s AND period_end >= %s",
                  (pool["id"], period_end))
@@ -606,7 +609,8 @@ def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal,
     """, (start, start, period_end, start, start, period_end, pool["id"])):
         if r["contributions"] or r["distributions"]:
             flows[r["fund_id"]] = pool_math.Flow(r["contributions"], r["distributions"])
-    result = pool_math.allocate(opening, flows, market_value, pool["unitized"], management_fee, other_fees)
+    result = pool_math.allocate(opening, flows, market_value, pool["unitized"], management_fee, other_fees,
+                                realized, income)
     return result, prior
 
 
@@ -655,11 +659,12 @@ def pool_detail(request: Request, pool_id: int):
 @staff.post("/pools/{pool_id}/valuations")
 def pool_valuation_new(
     request: Request, pool_id: int, period_end: str = Form(...), frequency: str = Form(...),
-    market_value: str = Form(...), management_fee: str = Form("0"), other_fees: str = Form("0"),
-    notes: str = Form(""), action: str = Form("preview"),
+    market_value: str = Form(...), income: str = Form("0"), realized_gl: str = Form("0"), management_fee: str = Form("0"),
+    other_fees: str = Form("0"), notes: str = Form(""), action: str = Form("preview"),
 ):
     form = {"period_end": period_end, "frequency": frequency, "market_value": market_value,
-            "management_fee": management_fee, "other_fees": other_fees, "notes": notes}
+            "income": income, "realized_gl": realized_gl, "management_fee": management_fee, "other_fees": other_fees,
+            "notes": notes}
     with db(request) as conn:
         pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
         try:
@@ -669,27 +674,29 @@ def pool_valuation_new(
             mv = parse_money(market_value, "Ending valuation")
             mfee = parse_money(management_fee, "Management fee")
             ofee = parse_money(other_fees, "Other fees")
-            result, prior = compute_valuation(conn, pool, end, mv, mfee, ofee)
+            realized = parse_money(realized_gl, "Realized gain/loss", allow_negative=True)
+            inc = parse_money(income, "Income", allow_negative=True)
+            result, prior = compute_valuation(conn, pool, end, mv, mfee, ofee, realized, inc)
         except ValueError as exc:
             return pool_page(request, conn, pool_id, form, error=str(exc), status_code=400)
         if action != "save":
             return pool_page(request, conn, pool_id, form, preview={"result": result, "prior": prior})
         vid = conn.execute("""
             INSERT INTO pool_valuation (pool_id, period_end, frequency, market_value, opening_value,
-                contributions, distributions, net_flows, unrealized_gl, management_fee, other_fees, gain,
-                units_begin, units_new, total_units, unit_value_begin, unit_value, notes)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+                contributions, distributions, net_flows, income, realized_gl, unrealized_gl, management_fee, other_fees,
+                gain, units_begin, units_new, total_units, unit_value_begin, unit_value, notes)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """, (pool_id, end, frequency, mv, result.opening_value, result.contributions, result.distributions,
-              result.net_flows, result.unrealized, result.management_fee, result.other_fees, result.gain,
+              result.net_flows, result.income, result.realized, result.unrealized, result.management_fee, result.other_fees, result.gain,
               result.units_begin, result.units_new, result.total_units, result.unit_value_open,
               result.unit_value_close, notes.strip() or None)).fetchone()[0]
         for a in result.allocations:
             conn.execute("""
                 INSERT INTO pool_allocation (valuation_id, fund_id, opening_balance, contributions, distributions,
-                    unrealized_gl, management_fee, other_fees, units_begin, units_new, units, ownership, gain,
-                    closing_balance)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (vid, a.fund_id, a.opening_balance, a.contributions, a.distributions, a.unrealized,
+                    income, realized_gl, unrealized_gl, management_fee, other_fees, units_begin, units_new, units,
+                    ownership, gain, closing_balance)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (vid, a.fund_id, a.opening_balance, a.contributions, a.distributions, a.income, a.realized, a.unrealized,
                   a.management_fee, a.other_fees, a.units_begin, a.units_new, a.units, a.ownership, a.gain,
                   a.closing_balance))
     return RedirectResponse(f"/pools/{pool_id}/valuations/{vid}", status_code=303)
@@ -764,7 +771,7 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int):
     base = val["opening_value"] + val["net_flows"]
     summary = SimpleNamespace(
         opening_value=val["opening_value"], contributions=val["contributions"],
-        distributions=val["distributions"], unrealized=val["unrealized_gl"],
+        distributions=val["distributions"], income=val["income"], realized=val["realized_gl"], unrealized=val["unrealized_gl"],
         management_fee=val["management_fee"], other_fees=val["other_fees"], market_value=val["market_value"],
         gain=val["gain"], units_begin=val["units_begin"], units_new=val["units_new"],
         total_units=val["total_units"], unit_value_open=val["unit_value_begin"],
@@ -772,6 +779,7 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int):
     )
     for a in allocs:
         a["unrealized"] = a["unrealized_gl"]
+        a["realized"] = a["realized_gl"]
     return render(request, "pool_valuation.html", nav="pools", pool=pool, val=val, prior=prior,
                   summary_=summary, allocs=allocs, donor_rows=donor_rows, is_latest=is_latest)
 

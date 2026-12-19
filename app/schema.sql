@@ -171,3 +171,9 @@ CREATE TABLE IF NOT EXISTS account_role (
     campfire_account_id  BIGINT,
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Added after the first deploy: income and realized gain/loss entered per valuation.
+ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS realized_gl NUMERIC(16,2) NOT NULL DEFAULT 0;
+ALTER TABLE pool_allocation ADD COLUMN IF NOT EXISTS realized_gl NUMERIC(16,2) NOT NULL DEFAULT 0;
+ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS income NUMERIC(16,2) NOT NULL DEFAULT 0;
+ALTER TABLE pool_allocation ADD COLUMN IF NOT EXISTS income NUMERIC(16,2) NOT NULL DEFAULT 0;

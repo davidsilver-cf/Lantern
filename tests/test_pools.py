@@ -101,3 +101,18 @@ def test_fund_ownership_distributions_reduce_stakes_evenly():
     ]
     out = fund_ownership(periods)
     assert out[1][2] == D("90.00") and out[2][2] == D("180.00")
+
+
+def test_income_and_realized_are_their_own_lines():
+    opening = {1: Holding(D("60000"), D("6000")), 2: Holding(D("40000"), D("4000"))}
+    r = allocate(opening, {}, D("103000"), unitized=True, management_fee=D("200"), other_fees=D("50"),
+                 realized=D("-1000"), income=D("750"))
+    # 100,000 + 750 income - 1,000 realized + unrealized - 250 fees = 103,000
+    assert r.unrealized == D("3500")
+    assert r.gain == D("3000")
+    a1, a2 = r.allocations
+    assert (a1.income, a2.income) == (D("450.00"), D("300.00"))
+    assert (a1.realized, a2.realized) == (D("-600.00"), D("-400.00"))
+    for a in (a1, a2):
+        assert (a.opening_balance + a.contributions + a.income + a.realized + a.unrealized
+                - a.management_fee - a.other_fees) == a.closing_balance
