@@ -8,8 +8,20 @@
   <label>Name<input name="name" value="{{ fund.name }}" required></label>
   <div class="row">
     <label>Restriction<select name="restriction">{% for k, v in RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if fund.restriction == k }}>{{ v }}</option>{% endfor %}</select></label>
-    <label>Investment pool<select name="pool_id">{% for p in pools %}<option value="{{ p.id }}" {{ 'selected' if fund.pool_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>
   </div>
+  <fieldset class="policy">
+    <legend>Default allocation</legend>
+    <p class="muted">How new gifts to this fund are split across the investment pools. Each gift copies this mix when it is recorded, and staff can give a gift its own mix. Leave a pool blank to keep the fund out of it. The percentages must add up to 100.</p>
+    <table class="mix"><tr><th>Pool</th><th>Type</th><th class="num">Percent</th></tr>
+    {% for p in pools %}<tr><td>{{ p.name }}</td><td class="muted">{{ "Unitized" if p.unitized else "Ownership %" }}</td><td class="num"><input name="pct_{{ p.id }}" value="{{ fund.mix.get(p.id, '') if fund.mix else '' }}" inputmode="decimal" class="pct" data-mix></td></tr>{% endfor %}
+    <tr class="total"><td colspan="2">Total</td><td class="num" id="mix-total"></td></tr></table>
+  </fieldset>
+  <script>(() => {
+    const inputs = [...document.querySelectorAll("[data-mix]")], out = document.getElementById("mix-total");
+    const sum = () => { const t = inputs.reduce((a, i) => a + (parseFloat(i.value) || 0), 0);
+      out.textContent = t.toFixed(2).replace(/\.00$/, "") + "%"; out.classList.toggle("bad", Math.abs(t - 100) > 1e-9); };
+    inputs.forEach(i => i.addEventListener("input", sum)); sum();
+  })();</script>
   <fieldset class="policy">
     <legend>Spending policy</legend>
     <p class="muted">Each fiscal year the fund may spend a percentage of its average value over a window of past quarter-ends or month-ends. Averaging over several years smooths out market swings, so spending stays steady. The organization's fiscal year ends in <strong>{{ MONTHS[fy_month - 1] }}</strong> (change it on the <a href="/funds">Funds</a> page).</p>

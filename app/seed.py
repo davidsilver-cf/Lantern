@@ -5,6 +5,8 @@ Runs on every start and only inserts what is missing, so staff edits are kept.
 
 from __future__ import annotations
 
+from . import allocations
+
 POOLS = [
     # name, unitized, Campfire tag id (Investment Pool group)
     ("Pool 1", True, 1489170),
@@ -129,3 +131,4 @@ def seed(conn) -> None:
             """,
             (number, name, restriction, operating, pool, tag),
         )
+    allocations.ensure_defaults(conn)

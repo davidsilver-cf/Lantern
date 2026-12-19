@@ -107,7 +107,7 @@ def build_entries(conn, valuation_id: int) -> list[Entry]:
             if amount == 0:
                 continue
             dr, cr = (dr_role, cr_role) if amount > 0 else (cr_role, dr_role)
-            tags = line_tags(conn, a["fund_id"]) + ([act["campfire_tag_id"]] if act["campfire_tag_id"] else [])
+            tags = line_tags(conn, a["fund_id"], val["pool_id"]) + ([act["campfire_tag_id"]] if act["campfire_tag_id"] else [])
             for role, debit, credit in ((dr, abs(amount), Decimal(0)), (cr, Decimal(0), abs(amount))):
                 acct = accounts[role]
                 e.lines.append(Line(a["fund_id"], a["fund"], role, acct["number"] or "", acct["name"] or "",

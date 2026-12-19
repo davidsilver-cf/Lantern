@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from . import pledges as pledge_math
-from . import charts
+from . import allocations, charts
 from . import pools as pool_math
 from . import spending
 from . import statements as stmt
@@ -84,6 +84,17 @@ def ratio_fmt(x) -> str:
 
 
 TEMPLATES.env.filters["ratio"] = ratio_fmt
+
+
+def mixpct(value) -> str:
+    """A pool percentage stored as a number of percent: 70 -> 70%, 33.3333 -> 33.33%."""
+    if value is None:
+        return ""
+    v = Decimal(value).quantize(Decimal("0.01"))
+    return f"{v.normalize():f}%"
+
+
+TEMPLATES.env.filters["mixpct"] = mixpct
 TEMPLATES.env.globals.update(
     RESTRICTIONS=RESTRICTIONS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS, UNDERWATER_RULES=spending.UNDERWATER_RULES,
     FEE_MODES=spending.FEE_MODES, UNDERWATER_RESTRICTIONS=spending.UNDERWATER_RESTRICTIONS,
@@ -248,10 +259,7 @@ def fund_policy(fund: dict) -> spending.Policy:
 
 def fund_spending(conn, fund: dict, today: date | None = None) -> tuple[spending.Policy, spending.Result]:
     """This fiscal year's spendable amount for a fund, from its value at each valuation."""
-    history = [(r["period_end"], r["closing_balance"]) for r in rows(conn, """
-        SELECT v.period_end, a.closing_balance FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
-        WHERE a.fund_id = %s ORDER BY v.period_end
-    """, (fund["id"],))]
+    history = [(r["period_end"], r["closing_balance"]) for r in allocations.value_history(conn, fund["id"])]
     start, end = spending.fiscal_year(today or date.today(), fy_end_month(conn))
     gifts = [(r["gift_date"], r["amount"]) for r in rows(conn, "SELECT gift_date, amount FROM gift WHERE fund_id = %s",
                                                          (fund["id"],))]
@@ -276,12 +284,14 @@ def fiscal_year_save(request: Request, month: int = Form(...)):
 def funds(request: Request):
     with db(request) as conn:
         items = rows(conn, """
-            SELECT f.*, p.name AS pool,
+            SELECT f.*,
                    coalesce((SELECT sum(amount) FROM gift WHERE fund_id = f.id), 0) AS given,
                    coalesce((SELECT sum(amount) FROM distribution
                              WHERE fund_id = f.id AND status = 'approved'), 0) AS distributed
-            FROM fund f LEFT JOIN pool p ON p.id = f.pool_id ORDER BY f.number
+            FROM fund f ORDER BY f.number
         """)
+        for f in items:
+            f["pool"] = allocations.describe(allocations.fund_mix(conn, f["id"]))
         fy_month = fy_end_month(conn)
     return render(request, "funds.html", nav="funds", funds=items, fy_month=fy_month)
 
@@ -290,10 +300,8 @@ def funds(request: Request):
 def fund_detail(request: Request, fund_id: int):
     with db(request) as conn:
         fund = one(conn, """
-            SELECT f.*, p.name AS pool, rt.campfire_tag_id AS restriction_tag_id,
-                   rt.tag_name AS restriction_tag_name
-            FROM fund f LEFT JOIN pool p ON p.id = f.pool_id
-            LEFT JOIN restriction_tag rt ON rt.restriction = f.restriction WHERE f.id = %s
+            SELECT f.*, rt.campfire_tag_id AS restriction_tag_id, rt.tag_name AS restriction_tag_name
+            FROM fund f LEFT JOIN restriction_tag rt ON rt.restriction = f.restriction WHERE f.id = %s
         """, (fund_id,))
         gifts = rows(conn, """
             SELECT g.*, d.name AS donor FROM gift g JOIN donor d ON d.id = g.donor_id
@@ -304,19 +312,12 @@ def fund_detail(request: Request, fund_id: int):
             SELECT p.*, d.name AS donor FROM pledge p JOIN donor d ON d.id = p.donor_id
             WHERE p.fund_id = %s AND p.status = 'active' ORDER BY p.pledge_date DESC
         """, (fund_id,))
-        value = rows(conn, """
-            SELECT a.closing_balance, a.ownership, a.units, v.period_end FROM pool_allocation a
-            JOIN pool_valuation v ON v.id = a.valuation_id
-            WHERE a.fund_id = %s ORDER BY v.period_end DESC LIMIT 1
-        """, (fund_id,))
-        periods = rows(conn, """
-            SELECT v.period_end, v.frequency, a.opening_balance, a.contributions, a.distributions, a.gain,
-                   a.closing_balance, a.ownership,
-                   (SELECT coalesce(sum(g.amount), 0) FROM gift g WHERE g.fund_id = a.fund_id
-                    AND g.gift_date <= v.period_end) AS gifts_to_date
-            FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
-            WHERE a.fund_id = %s ORDER BY v.period_end
-        """, (fund_id,))
+        mix = allocations.fund_mix(conn, fund_id)
+        positions = allocations.positions(conn, fund_id)
+        periods = allocations.value_history(conn, fund_id)
+        valued = [p for p in positions if p["period_end"]]
+        value = {"closing_balance": sum((p["closing_balance"] for p in valued), Decimal(0)),
+                 "period_end": max(p["period_end"] for p in valued), "pools": len(valued)} if valued else None
         tx = transactions(conn, fund_ids=[fund_id])
         policy, spend = fund_spending(conn, fund)
         fy_month = fy_end_month(conn)
@@ -338,7 +339,7 @@ def fund_detail(request: Request, fund_id: int):
         d["share"] = d["amount"] / total_gifts if total_gifts else Decimal(0)
     fund_charts = {
         "value": charts.line_chart(labels, [
-            charts.Series("Value in pool", s[0], [p["closing_balance"] for p in periods]),
+            charts.Series("Value in pools", s[0], [p["closing_balance"] for p in periods]),
             charts.Series("Gifts to date", s[1], [p["gifts_to_date"] for p in periods]),
         ], "Fund value over time", w=860, h=300) if periods else None,
         "change": charts.stacked_columns(labels, [
@@ -355,7 +356,7 @@ def fund_detail(request: Request, fund_id: int):
         "spend": spend.amount,
     }
     return render(request, "fund_detail.html", nav="funds", fund=fund, gifts=gifts,
-                  dists=dists, pledges=open_pledges, value=value[0] if value else None,
+                  dists=dists, pledges=open_pledges, value=value, mix=mix, positions=positions,
                   periods=periods, charts=fund_charts, donors=donors, stats=stats,
                   tx=tx, tx_scope="fund", policy=policy, spend=spend,
                   policy_text=policy.describe(fy_month))
@@ -367,19 +368,31 @@ def fund_edit_form(request: Request, fund_id: int):
         fund = one(conn, "SELECT * FROM fund WHERE id = %s", (fund_id,))
         pools = rows(conn, "SELECT * FROM pool ORDER BY name")
         fy_month = fy_end_month(conn)
+        fund["mix"] = {m["pool_id"]: format(m["pct"].normalize(), "f") for m in allocations.fund_mix(conn, fund_id)}
     return render(request, "fund_form.html", nav="funds", fund=fund, pools=pools, error=None, fy_month=fy_month)
 
 
 @staff.post("/funds/{fund_id}/edit")
-def fund_edit(
-    request: Request, fund_id: int,
+async def fund_edit(request: Request, fund_id: int):
+    form = dict(await request.form())
+    return fund_save(request, fund_id, form, **{k: form.get(k, v) for k, v in {
+        "name": "", "restriction": "", "spend_rate": "", "spend_periods": "", "spend_unit": "",
+        "spend_lag_months": "0", "is_operating": None, "underwater_rule": "spend", "underwater_rate": "",
+        "admin_fee_rate": "0", "admin_fee_mode": "included"}.items()})
+
+
+def fund_save(
+    request: Request, fund_id: int, raw: dict,
     name: str = Form(...), restriction: str = Form(...), spend_rate: str = Form(...),
     spend_periods: str = Form(...), spend_unit: str = Form(...), spend_lag_months: str = Form("0"),
-    pool_id: int = Form(...), is_operating: str | None = Form(None),
+    is_operating: str | None = Form(None),
     underwater_rule: str = Form("spend"), underwater_rate: str = Form(""),
     admin_fee_rate: str = Form("0"), admin_fee_mode: str = Form("included"),
 ):
-    form = {"name": name, "restriction": restriction, "spend_unit": spend_unit, "pool_id": pool_id,
+    with db(request) as conn:
+        pool_ids = [p["id"] for p in rows(conn, "SELECT id FROM pool ORDER BY name")]
+    form = {"name": name, "restriction": restriction, "spend_unit": spend_unit,
+            "mix": {pid: raw.get(f"pct_{pid}", "") for pid in pool_ids},
             "is_operating": bool(is_operating), "underwater_rule": underwater_rule, "admin_fee_mode": admin_fee_mode}
 
     def pct_field(raw: str, label: str, upper: str) -> Decimal:
@@ -392,8 +405,11 @@ def fund_edit(
         return v
 
     try:
+        if not name.strip():
+            raise ValueError("Give the fund a name")
         if restriction not in RESTRICTIONS:
             raise ValueError("Pick a restriction from the list")
+        mix = allocations.parse_mix(raw, pool_ids)
         if spend_unit not in spending.UNITS:
             raise ValueError("Pick quarters or months for the spend basis")
         try:
@@ -432,10 +448,11 @@ def fund_edit(
     with db(request) as conn:
         conn.execute("""
             UPDATE fund SET name = %s, restriction = %s, spend_rate = %s, spend_periods = %s, spend_unit = %s,
-                   spend_lag_months = %s, pool_id = %s, is_operating = %s, underwater_rule = %s,
+                   spend_lag_months = %s, is_operating = %s, underwater_rule = %s,
                    underwater_rate = %s, admin_fee_rate = %s, admin_fee_mode = %s WHERE id = %s
-        """, (name.strip(), restriction, rate, int(spend_periods), spend_unit, int(spend_lag_months), pool_id,
+        """, (name.strip(), restriction, rate, int(spend_periods), spend_unit, int(spend_lag_months),
               bool(is_operating), underwater_rule, uw_rate, fee_rate, admin_fee_mode, fund_id))
+        allocations.set_fund_mix(conn, fund_id, mix)
     return RedirectResponse(f"/funds/{fund_id}", status_code=303)
 
 
@@ -505,6 +522,8 @@ def gift_form_lists(conn) -> dict:
     return {
         "donors": rows(conn, "SELECT id, name FROM donor ORDER BY name"),
         "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
+        "pools": rows(conn, "SELECT id, name, unitized FROM pool ORDER BY name"),
+        "mixes": {f: {p: format(v.normalize(), "f") for p, v in m.items()} for f, m in allocations.all_mixes(conn).items()},
         "pledges": rows(conn, """
             SELECT p.id, d.name AS donor, f.number AS fund, p.total_amount
             FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
@@ -536,14 +555,29 @@ def gift_new_form(request: Request, donor_id: int | None = None, pledge_id: int 
 
 
 @staff.post("/gifts/new")
+async def gift_new_post(request: Request):
+    raw = dict(await request.form())
+    fields = {k: raw.get(k, "") for k in ("gift_date", "amount", "method", "reference", "stock_symbol",
+                                           "stock_shares", "memo", "pledge_id")}
+    try:
+        donor_id, fund_id = int(raw.get("donor_id", "")), int(raw.get("fund_id", ""))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Pick a donor and a fund") from None
+    return gift_new(request, raw, donor_id=donor_id, fund_id=fund_id, **fields)
+
+
 def gift_new(
-    request: Request, donor_id: int = Form(...), fund_id: int = Form(...),
+    request: Request, raw: dict, donor_id: int = Form(...), fund_id: int = Form(...),
     gift_date: str = Form(...), amount: str = Form(...), method: str = Form(...),
     reference: str = Form(""), stock_symbol: str = Form(""), stock_shares: str = Form(""),
     memo: str = Form(""), pledge_id: str = Form(""),
 ):
     form = locals().copy()
     form.pop("request")
+    form.pop("raw")
+    custom = bool(raw.get("custom_allocation"))
+    form["custom_allocation"] = custom
+    form["mix"] = {int(k[4:]): v for k, v in raw.items() if k.startswith("pct_") and k[4:].isdigit()}
     try:
         value = parse_amount(amount)
         when = parse_date(gift_date, "Gift date")
@@ -558,6 +592,13 @@ def gift_new(
             except InvalidOperation:
                 raise ValueError("Shares must be a number") from None
         pledge = int(pledge_id) if pledge_id else None
+        with db(request) as conn:
+            if custom:
+                mix = allocations.parse_mix(raw, [p["id"] for p in rows(conn, "SELECT id FROM pool")])
+            else:
+                mix = allocations.all_mixes(conn).get(fund_id)
+                if not mix:
+                    raise ValueError("This fund has no default pool mix yet. Set one on the fund, or give this gift its own.")
     except ValueError as exc:
         with db(request) as conn:
             lists = gift_form_lists(conn)
@@ -572,6 +613,7 @@ def gift_new(
               stock_symbol.strip().upper() or None, shares, memo.strip() or None)).fetchone()[0]
         conn.execute("UPDATE gift SET receipt_number = %s WHERE id = %s",
                      (f"R-{when.year}-{gift_id:05d}", gift_id))
+        allocations.set_gift_slices(conn, gift_id, value, mix, custom)
     return RedirectResponse(f"/gifts/{gift_id}/receipt", status_code=303)
 
 
@@ -718,12 +760,15 @@ def distribution_new(
                       funds=funds_list, form=form, error=str(exc))
     status = "submitted" if action == "submit" else "draft"
     with db(request) as conn:
-        conn.execute("""
+        dist_id = conn.execute("""
             INSERT INTO distribution (fund_id, amount, purpose, payee, requested_by, needed_by, status,
                                       submitted_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END) RETURNING id
         """, (fund_id, value, purpose.strip(), payee.strip() or None, requested_by.strip(), needed,
-              status, status))
+              status, status)).fetchone()[0]
+        mix = allocations.all_mixes(conn).get(fund_id)
+        if mix:
+            allocations.set_distribution_slices(conn, dist_id, value, mix)
     return RedirectResponse("/distributions", status_code=303)
 
 
@@ -761,15 +806,17 @@ def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal,
                       (prior["id"],)):
             opening[a["fund_id"]] = pool_math.Holding(a["closing_balance"], a["units"])
     start = prior["period_end"] if prior else None
+    allocations.ensure_defaults(conn)
     dated: dict[int, list] = {}
+    # Each gift's slice for this pool buys in; each distribution draws its slice from this pool.
     for r in rows(conn, """
-        SELECT g.fund_id, g.gift_date AS on_date, g.amount, 'Gift ' || g.id || ' from ' || d.name AS label
-        FROM gift g JOIN fund f ON f.id = g.fund_id JOIN donor d ON d.id = g.donor_id
-        WHERE f.pool_id = %s AND (%s::date IS NULL OR g.gift_date > %s::date) AND g.gift_date <= %s
+        SELECT g.fund_id, g.gift_date AS on_date, gp.amount, 'Gift ' || g.id || ' from ' || d.name AS label
+        FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id JOIN donor d ON d.id = g.donor_id
+        WHERE gp.pool_id = %s AND (%s::date IS NULL OR g.gift_date > %s::date) AND g.gift_date <= %s
         UNION ALL
-        SELECT x.fund_id, x.created_at::date, -x.amount, 'Distribution ' || x.id
-        FROM distribution x JOIN fund f ON f.id = x.fund_id
-        WHERE f.pool_id = %s AND x.status = 'approved'
+        SELECT x.fund_id, x.created_at::date, -dp.amount, 'Distribution ' || x.id
+        FROM distribution x JOIN distribution_pool dp ON dp.distribution_id = x.id
+        WHERE dp.pool_id = %s AND x.status = 'approved'
           AND (%s::date IS NULL OR x.created_at::date > %s::date) AND x.created_at::date <= %s
     """, (pool["id"], start, start, period_end, pool["id"], start, start, period_end)):
         dated.setdefault(r["fund_id"], []).append(
@@ -800,7 +847,10 @@ def pools(request: Request):
     with db(request) as conn:
         items = rows(conn, """
             SELECT p.*, v.period_end, v.market_value, v.unit_value, v.gain, v.opening_value, v.net_flows,
-                   (SELECT count(*) FROM fund f WHERE f.pool_id = p.id) AS funds,
+                   (SELECT count(DISTINCT fund_id) FROM (
+                        SELECT fund_id FROM fund_pool WHERE pool_id = p.id
+                        UNION SELECT g.fund_id FROM gift_pool gp JOIN gift g ON g.id = gp.gift_id
+                        WHERE gp.pool_id = p.id) x) AS funds,
                    (SELECT count(*) FROM pool_valuation x WHERE x.pool_id = p.id) AS valuations
             FROM pool p
             LEFT JOIN LATERAL (SELECT * FROM pool_valuation v WHERE v.pool_id = p.id
@@ -818,12 +868,22 @@ def transactions(conn, fund_ids: list[int] | None = None, pool_id: int | None = 
     gifts to the funds now in the pool. For a fund, everything is that fund's.
     """
     fund_ids = fund_ids or []
-    donations = rows(conn, """
-        SELECT g.id, g.gift_date, g.amount, g.method, g.receipt_number, g.campfire_je_id,
-               d.id AS donor_id, d.name AS donor, f.id AS fund_id, f.number || ' ' || f.name AS fund
-        FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
-        WHERE g.fund_id = ANY(%s) ORDER BY g.gift_date DESC, g.id DESC
-    """, (fund_ids,))
+    if pool_id:
+        # For a pool, each gift shows only its slice for this pool.
+        donations = rows(conn, """
+            SELECT g.id, g.gift_date, gp.amount, g.method, g.receipt_number, g.campfire_je_id,
+                   d.id AS donor_id, d.name AS donor, f.id AS fund_id, f.number || ' ' || f.name AS fund
+            FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
+            JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+            ORDER BY g.gift_date DESC, g.id DESC
+        """, (pool_id,))
+    else:
+        donations = rows(conn, """
+            SELECT g.id, g.gift_date, g.amount, g.method, g.receipt_number, g.campfire_je_id,
+                   d.id AS donor_id, d.name AS donor, f.id AS fund_id, f.number || ' ' || f.name AS fund
+            FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+            WHERE g.fund_id = ANY(%s) ORDER BY g.gift_date DESC, g.id DESC
+        """, (fund_ids,))
     where, params = ("v.pool_id = %s", (pool_id,)) if pool_id else ("a.fund_id = ANY(%s)", (fund_ids,))
     allocs = rows(conn, f"""
         SELECT v.id AS valuation_id, v.pool_id, p.name AS pool, p.unitized, v.period_end, v.unit_value_begin,
@@ -913,7 +973,14 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
             SELECT a.*, f.number || ' ' || f.name AS fund FROM pool_allocation a JOIN fund f ON f.id = a.fund_id
             WHERE a.valuation_id = %s ORDER BY a.closing_balance DESC
         """, (latest["id"],))
-    funds_in = rows(conn, "SELECT id, number, name FROM fund WHERE pool_id = %s ORDER BY number", (pool_id,))
+    funds_in = rows(conn, """
+        SELECT f.id, f.number, f.name, fp.pct AS target FROM fund f
+        LEFT JOIN fund_pool fp ON fp.fund_id = f.id AND fp.pool_id = %(p)s
+        WHERE fp.pool_id IS NOT NULL
+           OR EXISTS (SELECT 1 FROM gift_pool gp JOIN gift g ON g.id = gp.gift_id
+                      WHERE g.fund_id = f.id AND gp.pool_id = %(p)s)
+        ORDER BY f.number
+    """, {"p": pool_id})
     return render(request, "pool_detail.html", status_code=status_code, nav="pools", pool=pool,
                   history=history, latest=latest, holdings=holdings, funds_in=funds_in, form=form,
                   preview=preview, error=error, names=fund_names(conn), imported=imported,
@@ -1232,25 +1299,27 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
         if pool["unitized"]:
             # Each gift bought shares at the beginning NAV of the period it entered the pool.
             gifts = rows(conn, """
-                SELECT g.fund_id, g.donor_id, d.name AS donor, sum(g.amount / v.unit_value_begin) AS weight
-                FROM gift g JOIN donor d ON d.id = g.donor_id
+                SELECT g.fund_id, g.donor_id, d.name AS donor, sum(gp.amount / v.unit_value_begin) AS weight
+                FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
+                JOIN donor d ON d.id = g.donor_id
                 JOIN LATERAL (SELECT unit_value_begin FROM pool_valuation v
                               WHERE v.pool_id = %s AND v.period_end >= g.gift_date
                               ORDER BY v.period_end LIMIT 1) v ON TRUE
                 WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
                 GROUP BY g.fund_id, g.donor_id, d.name
-            """, (pool_id, val["period_end"], fund_ids))
+            """, (pool_id, pool_id, val["period_end"], fund_ids))
         else:
             # Each gift belongs to the first valuation on or after its date.
             gifts = rows(conn, """
-                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, sum(g.amount) AS amount
-                FROM gift g JOIN donor d ON d.id = g.donor_id
+                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, sum(gp.amount) AS amount
+                FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
+                JOIN donor d ON d.id = g.donor_id
                 JOIN LATERAL (SELECT id FROM pool_valuation v
                               WHERE v.pool_id = %s AND v.period_end >= g.gift_date
                               ORDER BY v.period_end LIMIT 1) v ON TRUE
                 WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
                 GROUP BY g.fund_id, g.donor_id, d.name, v.id
-            """, (pool_id, val["period_end"], fund_ids))
+            """, (pool_id, pool_id, val["period_end"], fund_ids))
             history = rows(conn, """
                 SELECT a.*, v.id AS valuation_id FROM pool_allocation a
                 JOIN pool_valuation v ON v.id = a.valuation_id

@@ -222,3 +222,9 @@ form.inline { display: inline; }
 details.je { border-top: 1px solid var(--line); padding: 10px 0; }
 details.je summary { cursor: pointer; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 details.je table { margin-top: 8px; }
+
+/* Pool mix (fund default allocation, gift allocation) */
+table.mix { max-width: 560px; }
+table.mix input.pct { width: 110px; text-align: right; }
+table.mix input.pct[readonly] { background: var(--chip); color: var(--muted); }
+#mix-total.bad { color: var(--bad); font-weight: 600; }

@@ -297,3 +297,27 @@ CREATE TABLE IF NOT EXISTS valuation_journal (
     posted_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (valuation_id, process)
 );
+
+-- Funds in several pools (Dave, 2026-12-19). A fund's default mix across pools; each
+-- gift copies it or gets its own, and is split into one slice per pool. Distributions
+-- are split by the fund's mix when created. fund.pool_id stays as the fund's main pool.
+CREATE TABLE IF NOT EXISTS fund_pool (
+    fund_id  INTEGER NOT NULL REFERENCES fund(id) ON DELETE CASCADE,
+    pool_id  INTEGER NOT NULL REFERENCES pool(id),
+    pct      NUMERIC(8,4) NOT NULL CHECK (pct > 0 AND pct <= 100),
+    PRIMARY KEY (fund_id, pool_id)
+);
+ALTER TABLE gift ADD COLUMN IF NOT EXISTS custom_allocation BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS gift_pool (
+    gift_id  INTEGER NOT NULL REFERENCES gift(id) ON DELETE CASCADE,
+    pool_id  INTEGER NOT NULL REFERENCES pool(id),
+    pct      NUMERIC(8,4) NOT NULL,
+    amount   NUMERIC(14,2) NOT NULL,
+    PRIMARY KEY (gift_id, pool_id)
+);
+CREATE TABLE IF NOT EXISTS distribution_pool (
+    distribution_id  INTEGER NOT NULL REFERENCES distribution(id) ON DELETE CASCADE,
+    pool_id          INTEGER NOT NULL REFERENCES pool(id),
+    amount           NUMERIC(14,2) NOT NULL,
+    PRIMARY KEY (distribution_id, pool_id)
+);
