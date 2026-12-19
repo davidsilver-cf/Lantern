@@ -27,6 +27,16 @@
     <label>Expense ratio, net (%) <span class="hint">What the pool actually pays, after waivers</span><input name="expense_net" value="{{ form.expense_net }}" inputmode="decimal"></label>
     <label>Net as of<input type="date" name="expense_net_asof" value="{{ form.expense_net_asof }}"></label>
   </div>
+  <fieldset class="policy">
+    <legend>GL accounts</legend>
+    <p class="muted">Where this pool's valuation postings go in Campfire. Leave a row blank to use the default from <a href="/setup/accounts">Account setup</a>. Use your own when, for example, each manager or asset class has its own investment and gain/loss accounts.</p>
+    <table class="acct-table"><colgroup><col style="width:42%"><col style="width:20%"><col style="width:38%"></colgroup><tr><th>Role</th><th>Number</th><th>Account name</th></tr>
+    {% for a in accounts %}<tr>
+      <td><b>{{ a.label }}</b><div class="muted" style="font-size:12px;margin-top:2px">Default: {{ a.default_number or "" }} {{ a.default_name }}</div></td>
+      <td><input name="acct_number_{{ a.role }}" value="{{ a.own_number }}" inputmode="numeric" placeholder="Default"></td>
+      <td><input name="acct_name_{{ a.role }}" value="{{ a.own_name }}" placeholder="Default"></td>
+    </tr>{% endfor %}</table>
+  </fieldset>
   <div class="actions"><button class="btn">Save</button><a class="btn ghost" href="/pools/{{ pool.id }}">Cancel</a></div>
 </form></div>
 <div class="panel"><h2>Campfire vendors</h2>
