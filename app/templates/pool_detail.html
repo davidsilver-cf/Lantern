@@ -82,7 +82,7 @@
   <div class="actions"><button class="btn ghost" name="action" value="preview">Preview allocation</button>{% if preview %}<button class="btn" name="action" value="save">Save valuation</button>{% endif %}</div>
 </form></div>
 <div class="panel"><h2>Funds in this pool</h2>
-{% if funds_in %}<table>{% for f in funds_in %}<tr><td><a href="/funds/{{ f.id }}">{{ f.number }} {{ f.name }}</a></td></tr>{% endfor %}</table>
+{% if funds_in %}<table>{% for f in funds_in %}<tr><td><a href="/funds/{{ f.id }}">{{ f.number }} {{ f.name }}</a></td><td class="num">{% if f.target %}{{ f.target|mixpct }} default{% else %}<span class="muted">special gifts only</span>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No funds are invested in this pool. Change a fund's pool on its edit page.</p>{% endif %}</div>
 </div>
 

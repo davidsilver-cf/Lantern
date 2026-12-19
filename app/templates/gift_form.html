@@ -22,6 +22,22 @@
     <label>Stock symbol <span class="hint">Stock gifts only</span><input name="stock_symbol" value="{{ gift.stock_symbol or '' }}"></label>
     <label>Shares <span class="hint">Amount is the fair value on the gift date</span><input name="stock_shares" value="{{ gift.stock_shares or '' }}" inputmode="decimal"></label>
   </div>
+  <fieldset class="policy" id="allocation">
+    <legend>Investment allocation</legend>
+    <label class="check"><input type="checkbox" name="custom_allocation" value="1" {{ 'checked' if gift.custom_allocation }} id="custom-alloc"> Give this gift its own allocation <span class="hint">For example 100% to one pool for a gift meant for a special use. Otherwise the gift follows the fund's default.</span></label>
+    <table class="mix"><tr><th>Pool</th><th>Type</th><th class="num">Percent</th></tr>
+    {% for p in pools %}<tr><td>{{ p.name }}</td><td class="muted">{{ "Unitized: buys shares" if p.unitized else "Adds to ownership %" }}</td><td class="num"><input name="pct_{{ p.id }}" value="{{ gift.mix.get(p.id, '') if gift.mix else '' }}" inputmode="decimal" class="pct" data-mix data-pool="{{ p.id }}"></td></tr>{% endfor %}
+    <tr class="total"><td colspan="2">Total</td><td class="num" id="mix-total"></td></tr></table>
+  </fieldset>
+  <script>(() => {
+    const mixes = {{ mixes|tojson }}, fund = document.querySelector("[name=fund_id]"), custom = document.getElementById("custom-alloc");
+    const inputs = [...document.querySelectorAll("[data-mix]")], out = document.getElementById("mix-total");
+    const sum = () => { const t = inputs.reduce((a, i) => a + (parseFloat(i.value) || 0), 0);
+      out.textContent = t ? t.toFixed(2).replace(/\.00$/, "") + "%" : "No default set"; out.classList.toggle("bad", Math.abs(t - 100) > 1e-9); };
+    const fill = () => { if (!custom.checked) { const m = mixes[fund.value] || {}; inputs.forEach(i => i.value = m[i.dataset.pool] || ""); }
+      inputs.forEach(i => i.readOnly = !custom.checked); sum(); };
+    fund.addEventListener("change", fill); custom.addEventListener("change", fill); inputs.forEach(i => i.addEventListener("input", sum)); fill();
+  })();</script>
   <label>Pays toward a pledge <span class="hint">Optional</span><select name="pledge_id"><option value="">Not a pledge payment</option>
     {% for p in pledges %}<option value="{{ p.id }}" {{ 'selected' if gift.pledge_id|string == p.id|string }}>{{ p.donor }} · fund {{ p.fund }} · {{ p.total_amount|money }}</option>{% endfor %}</select></label>
   <label>Memo<textarea name="memo" rows="2">{{ gift.memo or '' }}</textarea></label>

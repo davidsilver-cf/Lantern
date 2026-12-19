@@ -4,7 +4,7 @@
 <div class="head"><div><h1>Funds</h1><div class="sub">Each fund is an Endowment Fund tag in Campfire</div></div>
   <form method="post" action="/settings/fiscal-year" class="inline-form"><label>Fiscal year ends<select name="month">{% for m in MONTHS %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == fy_month }}>{{ m }}</option>{% endfor %}</select></label><button class="btn ghost">Save</button></form></div>
 <div class="panel"><table>
-<tr><th>Fund</th><th>Restriction</th><th>Pool</th><th>Spending policy</th><th class="num">Gifts</th><th class="num">Distributed</th></tr>
+<tr><th>Fund</th><th>Restriction</th><th>Default allocation</th><th>Spending policy</th><th class="num">Gifts</th><th class="num">Distributed</th></tr>
 {% for f in funds %}<tr>
   <td><a href="/funds/{{ f.id }}">{{ f.number }} {{ f.name }}</a>{% if f.is_operating %} <span class="badge accent">Operating</span>{% endif %}</td>
   <td>{{ RESTRICTIONS[f.restriction] }}</td><td>{{ f.pool or "" }}</td>

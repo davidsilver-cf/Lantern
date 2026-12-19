@@ -1,7 +1,7 @@
 """What Lantern puts on each journal line it posts to Campfire.
 
 Every line for a fund carries three tags: the fund (Endowment Fund group),
-its investment pool (Investment Pool group) and its net asset class
+the investment pool the line is about (Investment Pool group; a fund can be in several) and its net asset class
 (Restriction group, from the fund's restriction). The journal builder uses
 line_tags() for each fund line.
 """
@@ -9,17 +9,18 @@ line_tags() for each fund line.
 from __future__ import annotations
 
 
-def line_tags(conn, fund_id: int) -> list[int]:
-    """Campfire tag ids for a line posted for this fund, leaving out any not linked."""
+def line_tags(conn, fund_id: int, pool_id: int | None = None) -> list[int]:
+    """Campfire tag ids for a line posted for this fund in this pool (default: the
+    fund's main pool), leaving out any not linked."""
     row = conn.execute(
         """
         SELECT f.campfire_tag_id, p.campfire_tag_id, rt.campfire_tag_id
         FROM fund f
-        LEFT JOIN pool p ON p.id = f.pool_id
+        LEFT JOIN pool p ON p.id = coalesce(%s, f.pool_id)
         LEFT JOIN restriction_tag rt ON rt.restriction = f.restriction
         WHERE f.id = %s
         """,
-        (fund_id,),
+        (pool_id, fund_id),
     ).fetchone()
     if row is None:
         raise ValueError(f"No fund {fund_id}")

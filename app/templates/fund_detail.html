@@ -2,28 +2,41 @@
 {% block title %}{{ fund.name }}{% include "_transactions.html" %}
 {% endblock %}
 {% block body %}
-<div class="head"><div><h1>{{ fund.number }} {{ fund.name }}</h1><div class="sub">{{ RESTRICTIONS[fund.restriction] }}{% if fund.pool %} · invested in {{ fund.pool }}{% endif %}</div></div>
+<div class="head"><div><h1>{{ fund.number }} {{ fund.name }}</h1><div class="sub">{{ RESTRICTIONS[fund.restriction] }}{% if mix %} · {% for m in mix %}{{ m.pool }} {{ m.pct|mixpct }}{{ ", " if not loop.last }}{% endfor %}{% endif %}</div></div>
   <div class="actions"><a class="btn ghost" href="/funds/{{ fund.id }}/edit">Edit fund</a><a class="btn" href="/gifts/new">Record a gift</a></div></div>
 <div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Value in pool</div><div class="value hero">{% if value %}{{ value.closing_balance|money }}{% else %}—{% endif %}</div><div class="note">{% if value %}{{ value.ownership|pct }} of {{ fund.pool }} at {{ value.period_end }}{% else %}Not valued yet{% endif %}</div></div>
+  <div class="stat"><div class="label">Value in pools</div><div class="value hero">{% if value %}{{ value.closing_balance|money }}{% else %}—{% endif %}</div><div class="note">{% if value %}{{ value.pools }} pool{{ "" if value.pools == 1 else "s" }}, latest at {{ value.period_end }}{% else %}Not valued yet{% endif %}</div></div>
   <div class="stat"><div class="label">Lifetime gifts</div><div class="value">{{ stats.total_gifts|money }}</div><div class="note">{{ gifts|length }} gift{{ "" if gifts|length == 1 else "s" }} from {{ donors|length }} donor{{ "" if donors|length == 1 else "s" }}</div></div>
   <div class="stat"><div class="label">Investment return</div><div class="value">{{ stats.growth|signed }}</div><div class="note">income and gains net of fees, all periods</div></div>
   <div class="stat"><div class="label">Spendable at policy</div><div class="value">{% if stats.spend is not none %}{{ stats.spend|money }}{% else %}—{% endif %}</div><div class="note">FY ending {{ spend.fy_end }}{% if spend.underwater %} · <span class="badge warn">Underwater</span>{% endif %}{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %} · <a href="#pane-spd" onclick="document.getElementById('tx-spd').checked = true">How it's worked out</a></div></div>
 </div>
 {% if charts.value %}<div class="grid cols-3-1">
-  <div class="panel"><h2>Value over time</h2><p class="chart-sub">The fund's value in its pool each period against the gifts it has received</p>{{ charts.value }}</div>
+  <div class="panel"><h2>Value over time</h2><p class="chart-sub">The fund's value across its pools each period against the gifts it has received</p>{{ charts.value }}</div>
   <div class="panel"><h2>Gifts by donor</h2><p class="chart-sub">Each donor's share of lifetime gifts</p>{{ charts.donors }}{% include "_donor_table.html" %}</div>
 </div>
 <div class="panel"><h2>What changed the value</h2><p class="chart-sub">Gifts and investment return above the line; distributions and losses below</p>{{ charts.change }}
-<details class="tableview"><summary>Show as a table</summary><table><tr><th>Period end</th><th class="num">Beginning</th><th class="num">Gifts</th><th class="num">Investment return</th><th class="num">Distributions</th><th class="num">Ending</th><th class="num">Gifts to date</th><th class="num">Ownership</th></tr>
-{% for p in periods %}<tr><td>{{ p.period_end }}</td><td class="num">{{ p.opening_balance|money }}</td><td class="num">{{ p.contributions|money }}</td><td class="num">{{ p.gain|signed }}</td><td class="num">{{ p.distributions|money }}</td><td class="num">{{ p.closing_balance|money }}</td><td class="num">{{ p.gifts_to_date|money }}</td><td class="num">{{ p.ownership|pct }}</td></tr>{% endfor %}</table></details></div>
+<details class="tableview"><summary>Show as a table</summary><table><tr><th>Period end</th><th class="num">Beginning</th><th class="num">Gifts</th><th class="num">Investment return</th><th class="num">Distributions</th><th class="num">Ending</th><th class="num">Gifts to date</th></tr>
+{% for p in periods %}<tr><td>{{ p.period_end }}</td><td class="num">{{ p.opening_balance|money }}</td><td class="num">{{ p.contributions|money }}</td><td class="num">{{ p.gain|signed }}</td><td class="num">{{ p.distributions|money }}</td><td class="num">{{ p.closing_balance|money }}</td><td class="num">{{ p.gifts_to_date|money }}</td></tr>{% endfor %}</table></details></div>
 {% elif donors %}<div class="panel"><h2>Gifts by donor</h2><p class="chart-sub">Each donor's share of lifetime gifts. Value charts appear after the fund's pool is valued.</p>{{ charts.donors }}{% include "_donor_table.html" %}</div>{% endif %}
+<div class="panel" id="positions"><h2>Value by pool</h2><p class="chart-sub">The fund's position in each pool at that pool's latest valuation, against its default allocation. Gifts since then are waiting to buy in at the next valuation.</p>
+{% if positions %}<table><tr><th>Pool</th><th class="num">Default</th><th class="num">Actual</th><th>Valued</th><th class="num">Value</th><th class="num">Shares</th><th class="num">NAV / share</th><th class="num">Ownership of pool</th><th class="num">Gifts in</th><th class="num">Waiting to buy in</th></tr>
+{% for p in positions %}<tr><td><a href="/pools/{{ p.pool_id }}">{{ p.pool }}</a></td>
+<td class="num">{% if p.target %}{{ p.target|mixpct }}{% else %}<span class="muted">none</span>{% endif %}</td>
+<td class="num">{% if p.actual is not none %}{{ p.actual|mixpct }}{% else %}—{% endif %}</td>
+<td>{{ p.period_end or "Not valued yet" }}</td>
+<td class="num">{{ p.closing_balance|money if p.closing_balance is not none else "—" }}</td>
+<td class="num">{% if p.unitized and p.units is not none %}{{ p.units|units }}{% else %}—{% endif %}</td>
+<td class="num">{% if p.unitized and p.unit_value %}${{ "%.4f"|format(p.unit_value) }}{% else %}—{% endif %}</td>
+<td class="num">{{ p.ownership|pct if p.ownership is not none else "—" }}</td>
+<td class="num">{{ p.gifts_in|money }}</td><td class="num">{{ p.pending|money if p.pending else "—" }}</td></tr>{% endfor %}
+<tr class="total"><td>Total</td><td class="num">{{ "100%" if mix else "" }}</td><td></td><td></td><td class="num">{{ value.closing_balance|money if value else "—" }}</td><td colspan="3"></td><td class="num">{{ positions|sum(attribute="gifts_in")|money }}</td><td class="num">{{ positions|sum(attribute="pending")|money }}</td></tr></table>
+{% else %}<p class="muted">The fund has no pool yet. Set a default allocation on <a href="/funds/{{ fund.id }}/edit">Edit fund</a>.</p>{% endif %}</div>
 <div class="grid cols-2">
 <div class="panel"><h2>Fund details</h2><dl class="facts">
   <dt>Restriction</dt><dd>{{ RESTRICTIONS[fund.restriction] }}</dd>
   <dt>Spend policy</dt><dd>{{ policy_text }}</dd>
-  <dt>Investment pool</dt><dd>{% if fund.pool_id %}<a href="/pools/{{ fund.pool_id }}">{{ fund.pool }}</a>{% else %}None{% endif %}</dd>
-  <dt>Value in pool</dt><dd>{% if value %}{{ value.closing_balance|money }} ({{ value.ownership|pct }} of the pool) at {{ value.period_end }}{% else %}<span class="muted">Not valued yet</span>{% endif %}</dd>
+  <dt>Default allocation</dt><dd>{% if mix %}{% for m in mix %}<a href="/pools/{{ m.pool_id }}">{{ m.pool }}</a> {{ m.pct|mixpct }}{{ " · " if not loop.last }}{% endfor %}{% else %}<span class="badge warn">Not set</span>{% endif %}</dd>
+  <dt>Value in pools</dt><dd>{% if value %}{{ value.closing_balance|money }} <a href="#positions">by pool</a>{% else %}<span class="muted">Not valued yet</span>{% endif %}</dd>
   <dt>Operating fund</dt><dd>{{ "Yes" if fund.is_operating else "No" }}</dd>
   <dt>Campfire tag</dt><dd>{% if fund.campfire_tag_id %}Endowment Fund tag {{ fund.campfire_tag_id }}{% else %}<span class="badge">Not linked</span>{% endif %}</dd>
   <dt>Restriction tag</dt><dd>{% if fund.restriction_tag_name %}{{ fund.restriction_tag_name }} <span class="muted">({{ fund.restriction_tag_id }})</span>{% else %}<span class="badge">None</span>{% endif %}</dd>
