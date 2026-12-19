@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% from "_pool.html" import summary, funds_table %}
-{% block title %}{{ pool.name }}{% endblock %}
+{% block title %}{{ pool.name }}{% include "_transactions.html" %}
+{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ pool.name }}</h1><div class="sub">{% if pool.unitized %}Unitized: contributions buy new shares at the beginning NAV per share, and each fund owns its shares over total shares{% else %}Ownership %: each fund owns its balance over the pool total{% endif %}</div></div></div>
 {% if latest %}{% set prev = history[1] if history|length > 1 else none %}{% set invested = history|sum(attribute='net_flows') %}
@@ -89,4 +90,5 @@
 {% for v in history %}<tr><td><a href="/pools/{{ pool.id }}/valuations/{{ v.id }}">{{ v.period_end }}</a></td><td>{{ VALUATION_FREQ[v.frequency] }}</td><td class="num">{{ v.opening_value|money }}</td><td class="num">{{ v.net_flows|signed }}</td><td class="num">{{ v.income|signed }}</td><td class="num">{{ v.realized_gl|signed }}</td><td class="num">{{ v.unrealized_gl|signed }}</td><td class="num">{{ (v.management_fee + v.other_fees)|money }}</td><td class="num">{{ v.market_value|money }}</td>{% if pool.unitized %}<td class="num">{{ "$%.4f"|format(v.unit_value or 0) }}</td>{% endif %}
 <td>{% if v.statement_id %}<a href="/pools/{{ pool.id }}/statements/{{ v.statement_id }}" target="_blank">Statement</a> {% endif %}{% if v.campfire_je_id %}<span class="badge ok">Posted</span>{% else %}<span class="badge">Not posted</span>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No valuations yet.</p>{% endif %}</div>
+{% include "_transactions.html" %}
 {% endblock %}
