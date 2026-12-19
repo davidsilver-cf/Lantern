@@ -21,6 +21,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import pledges as pledge_math
 from . import allocations, charts
+from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
 from . import statements as stmt
@@ -843,8 +844,9 @@ def fund_names(conn) -> dict[int, str]:
 
 
 @staff.get("/pools", response_class=HTMLResponse)
-def pools(request: Request):
+def pools(request: Request, demo: str = "", demo_error: str | None = None, status_code: int = 200):
     with db(request) as conn:
+        demo_status = demo_data.status(conn)
         items = rows(conn, """
             SELECT p.*, v.period_end, v.market_value, v.unit_value, v.gain, v.opening_value, v.net_flows,
                    (SELECT count(DISTINCT fund_id) FROM (
@@ -858,7 +860,29 @@ def pools(request: Request):
             ORDER BY p.name
         """)
     total = sum((i["market_value"] or Decimal(0) for i in items), Decimal(0))
-    return render(request, "pools.html", nav="pools", pools=items, total=total)
+    return render(request, "pools.html", status_code=status_code, nav="pools", pools=items, total=total,
+                  demo=demo_status, demo_done=demo, demo_error=demo_error, demo_pool=demo_data.POOL_NAME)
+
+
+@staff.post("/demo/load")
+def demo_load(request: Request):
+    """Fill Pool 1 with demo data. Nothing is sent to Campfire."""
+    try:
+        with db(request) as conn:
+            demo_data.load(conn)
+    except demo_data.DemoError as exc:
+        return pools(request, demo_error=str(exc), status_code=400)
+    return RedirectResponse("/pools?demo=loaded", status_code=303)
+
+
+@staff.post("/demo/clear")
+def demo_clear(request: Request):
+    try:
+        with db(request) as conn:
+            demo_data.clear(conn)
+    except demo_data.DemoError as exc:
+        return pools(request, demo_error=str(exc), status_code=400)
+    return RedirectResponse("/pools?demo=cleared", status_code=303)
 
 
 def transactions(conn, fund_ids: list[int] | None = None, pool_id: int | None = None) -> dict:
@@ -1176,6 +1200,39 @@ def pool_vendor_refresh(request: Request, pool_id: int):
     return RedirectResponse(f"/pools/{pool_id}/edit?synced={n}", status_code=303)
 
 
+def save_valuation(conn, pool_id: int, end: date, frequency: str, mv: Decimal, result, notes: str | None,
+                   sid: int | None = None, demo: bool = False) -> int:
+    """Store a computed valuation with its fund allocations and daily-balance trail."""
+    vid = conn.execute("""
+        INSERT INTO pool_valuation (pool_id, period_end, frequency, market_value, opening_value,
+            contributions, distributions, net_flows, income, realized_gl, unrealized_gl, management_fee, other_fees,
+            gain, units_begin, units_new, total_units, unit_value_begin, unit_value, notes, statement_id, demo)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+    """, (pool_id, end, frequency, mv, result.opening_value, result.contributions, result.distributions,
+          result.net_flows, result.income, result.realized, result.unrealized, result.management_fee, result.other_fees, result.gain,
+          result.units_begin, result.units_new, result.total_units, result.unit_value_open,
+          result.unit_value_close, notes, sid, demo)).fetchone()[0]
+    for a in result.allocations:
+        conn.execute("""
+            INSERT INTO pool_allocation (valuation_id, fund_id, opening_balance, contributions, distributions,
+                income, realized_gl, unrealized_gl, management_fee, other_fees, units_begin, units_new, units,
+                ownership, gain, closing_balance, adb, result_share)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """, (vid, a.fund_id, a.opening_balance, a.contributions, a.distributions, a.income, a.realized, a.unrealized,
+              a.management_fee, a.other_fees, a.units_begin, a.units_new, a.units, a.ownership, a.gain,
+              a.closing_balance, a.adb, a.result_share))
+    conn.execute("UPDATE pool_valuation SET period_start = %s, period_days = %s WHERE id = %s",
+                 (result.period_start, (end - result.period_start).days + 1, vid))
+    for fund_id, db_ in (result.daily or {}).items():
+        for seq, st in enumerate(db_.stretches, 1):
+            conn.execute("""
+                INSERT INTO pool_adb_stretch (valuation_id, fund_id, seq, start_date, end_date, days, balance,
+                    balance_days, event)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (vid, fund_id, seq, st.start, st.end, st.days, st.balance, st.balance_days, st.event))
+    return vid
+
+
 @staff.post("/pools/{pool_id}/valuations")
 def pool_valuation_new(
     request: Request, pool_id: int, period_end: str = Form(...), frequency: str = Form(...),
@@ -1207,33 +1264,7 @@ def pool_valuation_new(
             return pool_page(request, conn, pool_id, form, preview={"result": result, "prior": prior},
                              imported=imported)
         sid = int(statement_id) if statement_id.isdigit() and load_import(conn, pool_id, statement_id) else None
-        vid = conn.execute("""
-            INSERT INTO pool_valuation (pool_id, period_end, frequency, market_value, opening_value,
-                contributions, distributions, net_flows, income, realized_gl, unrealized_gl, management_fee, other_fees,
-                gain, units_begin, units_new, total_units, unit_value_begin, unit_value, notes, statement_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
-        """, (pool_id, end, frequency, mv, result.opening_value, result.contributions, result.distributions,
-              result.net_flows, result.income, result.realized, result.unrealized, result.management_fee, result.other_fees, result.gain,
-              result.units_begin, result.units_new, result.total_units, result.unit_value_open,
-              result.unit_value_close, notes.strip() or None, sid)).fetchone()[0]
-        for a in result.allocations:
-            conn.execute("""
-                INSERT INTO pool_allocation (valuation_id, fund_id, opening_balance, contributions, distributions,
-                    income, realized_gl, unrealized_gl, management_fee, other_fees, units_begin, units_new, units,
-                    ownership, gain, closing_balance, adb, result_share)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (vid, a.fund_id, a.opening_balance, a.contributions, a.distributions, a.income, a.realized, a.unrealized,
-                  a.management_fee, a.other_fees, a.units_begin, a.units_new, a.units, a.ownership, a.gain,
-                  a.closing_balance, a.adb, a.result_share))
-        conn.execute("UPDATE pool_valuation SET period_start = %s, period_days = %s WHERE id = %s",
-                     (result.period_start, (end - result.period_start).days + 1, vid))
-        for fund_id, db_ in (result.daily or {}).items():
-            for seq, st in enumerate(db_.stretches, 1):
-                conn.execute("""
-                    INSERT INTO pool_adb_stretch (valuation_id, fund_id, seq, start_date, end_date, days, balance,
-                        balance_days, event)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """, (vid, fund_id, seq, st.start, st.end, st.days, st.balance, st.balance_days, st.event))
+        vid = save_valuation(conn, pool_id, end, frequency, mv, result, notes.strip() or None, sid)
     return RedirectResponse(f"/pools/{pool_id}/valuations/{vid}", status_code=303)
 
 
@@ -1379,7 +1410,9 @@ def pool_valuation_post(request: Request, pool_id: int, vid: int):
     from . import oauth
 
     with db(request) as conn:
-        one(conn, "SELECT id FROM pool_valuation WHERE id = %s AND pool_id = %s", (vid, pool_id))
+        val = one(conn, "SELECT id, demo FROM pool_valuation WHERE id = %s AND pool_id = %s", (vid, pool_id))
+        if val["demo"]:
+            return pool_valuation_detail(request, pool_id, vid, post_error="Demo data never posts to Campfire.")
         found = rows(conn, "SELECT tenant_id FROM campfire_connection WHERE revoked_at IS NULL "
                            "ORDER BY connected_at DESC LIMIT 1")
         setting = rows(conn, "SELECT value FROM app_setting WHERE key = 'campfire_entity_id'")

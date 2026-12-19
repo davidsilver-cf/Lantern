@@ -9,7 +9,7 @@
 <div class="panel" id="journals"><div class="head" style="margin:0"><div><h2>Journals for Campfire</h2>
 <div class="sub">One entry per type, with a debit and credit for each fund. Every line is tagged with its fund, pool, activity and restriction. Each entry's Endowment Process field is the type, and its Endowment Execution ID is <b>{{ entries[0].execution_id if entries else "" }}</b>.</div></div>
 {% set unposted = entries|selectattr("status", "none")|list %}
-{% if entries and unposted %}{% if connected %}<form method="post" action="/pools/{{ pool.id }}/valuations/{{ val.id }}/post"><button class="btn">Post {{ unposted|length }} journal{{ "s" if unposted|length != 1 }} to Campfire</button></form>{% else %}<span class="badge">Connect Campfire to post</span>{% endif %}{% endif %}</div>
+{% if val.demo %}<span class="badge warn">Demo data: never posted to Campfire</span>{% elif entries and unposted %}{% if connected %}<form method="post" action="/pools/{{ pool.id }}/valuations/{{ val.id }}/post"><button class="btn">Post {{ unposted|length }} journal{{ "s" if unposted|length != 1 }} to Campfire</button></form>{% else %}<span class="badge">Connect Campfire to post</span>{% endif %}{% endif %}</div>
 {% if posted %}<div class="callout saved">Posted to Campfire.</div>{% endif %}
 {% if post_error %}<p class="error">{{ post_error }}</p>{% endif %}
 {% for e in entries %}
