@@ -165,6 +165,13 @@ def parse_date(raw: str, label: str) -> date:
         raise ValueError(f"{label} must be a date") from None
 
 
+def set_staff_cookie(resp, request: Request) -> None:
+    resp.set_cookie(
+        COOKIE, session_value(request.app.state.settings.admin_token), httponly=True,
+        samesite="lax", secure=request.url.scheme == "https", max_age=12 * 3600,
+    )
+
+
 @router.get("/login", response_class=HTMLResponse)
 def login_form(request: Request):
     return render(request, "login.html", error=None)
@@ -176,10 +183,7 @@ def login(request: Request, token: str = Form(...)):
     if not hmac.compare_digest(token.strip(), expected):
         return render(request, "login.html", status_code=401, error="That staff key is not right.")
     resp = RedirectResponse("/", status_code=303)
-    resp.set_cookie(
-        COOKIE, session_value(expected), httponly=True, samesite="lax",
-        secure=request.url.scheme == "https", max_age=12 * 3600,
-    )
+    set_staff_cookie(resp, request)
     return resp
 
 
