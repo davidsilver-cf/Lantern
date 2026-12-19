@@ -205,3 +205,15 @@ details.setup summary { cursor: pointer; }
 .login .btn-campfire { display: block; text-align: center; margin: 14px 0 0; }
 .login .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; margin: 16px 0 10px; }
 .login .or::before, .login .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+
+/* Giving statements and receipts (see statement.html). One statement per printed page. */
+.letterhead { border-bottom: 2px solid var(--accent); padding-bottom: 12px; margin-bottom: 20px; }
+.letterhead .org { font-size: 18px; font-weight: 700; }
+.receipt.statement { max-width: 760px; margin-bottom: 18px; }
+.receipt table.stmt td, .receipt table.stmt th { padding: 6px 8px; }
+.receipt table.stmt tr.total td { font-weight: 700; border-top: 2px solid var(--ink); }
+form.inline { display: inline; }
+@media print {
+  .receipt.statement { page-break-after: always; break-after: page; margin: 0; padding: 0; max-width: none; }
+  .receipt.statement:last-of-type { page-break-after: auto; break-after: auto; }
+}

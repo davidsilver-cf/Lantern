@@ -1,9 +1,10 @@
-{% extends "base.html" %}
+{% extends "base.html" %}{% from "_letterhead.html" import head %}
 {% block title %}Receipt {{ gift.receipt_number }}{% endblock %}
 {% block body %}
 <div class="head noprint"><div><h1>Gift receipt</h1><div class="sub">Print or save as PDF from your browser</div></div>
   <div class="actions"><a class="btn ghost" href="/donors/{{ gift.donor_id }}">Back to donor</a><button class="btn" onclick="window.print()">Print</button></div></div>
 <div class="receipt">
+  {{ head(letterhead) }}
   <h1>Gift acknowledgment</h1>
   <p class="muted">Receipt {{ gift.receipt_number }} · issued {{ gift.created_at.date() }}</p>
   <p><b>{{ gift.donor }}</b>{% if gift.address %}<br><span style="white-space:pre-line">{{ gift.address }}</span>{% endif %}</p>

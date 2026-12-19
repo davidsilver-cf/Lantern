@@ -2,7 +2,7 @@
 {% block title %}{{ donor.name }}{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ donor.name }}</h1><div class="sub">{{ DONOR_KINDS[donor.kind] }} · {{ total|money }} given</div></div>
-  <div class="actions"><a class="btn ghost" href="/pledges/new?donor_id={{ donor.id }}">New pledge</a><a class="btn" href="/gifts/new?donor_id={{ donor.id }}">Record a gift</a></div></div>
+  <div class="actions"><a class="btn ghost" href="/donors/{{ donor.id }}/statement">Year-end statement</a><a class="btn ghost" href="/pledges/new?donor_id={{ donor.id }}">New pledge</a><a class="btn" href="/gifts/new?donor_id={{ donor.id }}">Record a gift</a></div></div>
 <div class="grid cols-2">
 <div class="panel"><h2>Contact</h2><dl class="facts">
   <dt>Email</dt><dd>{{ donor.email or "" }}</dd><dt>Phone</dt><dd>{{ donor.phone or "" }}</dd>
@@ -15,6 +15,13 @@
 {% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.fund }}</a></td><td>{{ p.pledge_date }}</td><td class="num">{{ p.total_amount|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No pledges.</p>{% endif %}</div>
 </div>
+<div class="panel"><h2>Giving by year</h2><div class="chart-sub">Calendar years, the period a donor's tax statement covers</div>
+{% if years %}<div style="max-width:760px;margin-bottom:8px">{{ year_chart }}</div>
+<table><tr><th>Year</th><th class="num">Gifts</th><th class="num">Given</th><th></th></tr>
+{% for y in years %}<tr><td>{{ y.label }}<div class="muted">{% for name, amount in y.funds[:3] %}{{ name }}{{ ", " if not loop.last }}{% endfor %}{% if y.funds|length > 3 %} and {{ y.funds|length - 3 }} more{% endif %}</div></td>
+<td class="num">{{ y.count }}</td><td class="num">{{ y.total|money }}</td><td><a href="/donors/{{ donor.id }}/statement?year={{ y.year }}">Statement</a></td></tr>{% endfor %}
+</table>
+{% else %}<p class="muted">No gifts yet.</p>{% endif %}</div>
 <div class="panel"><h2>Giving history</h2>
 {% if gifts %}<table><tr><th>Date</th><th>Fund</th><th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
 {% for g in gifts %}<tr><td>{{ g.gift_date }}</td><td>{{ g.fund }}</td><td>{{ METHODS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>

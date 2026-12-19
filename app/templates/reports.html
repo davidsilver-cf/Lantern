@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block body %}
+{% set dg = s.donors %}{% set fg = s.funds %}
+<div class="head"><div><h1>Giving summary</h1>
+  <div class="sub">{{ BASES[s.basis] }}s {{ s.labels[s.years[0]] }} to {{ s.labels[s.years[-1]] }} · {{ s.start.strftime("%b %-d, %Y") }} to {{ s.end.strftime("%b %-d, %Y") }}{% if s.basis == 'fiscal' %} · fiscal years end in {{ ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][s.fy_end] }}{% endif %}</div></div>
+  <form method="get" class="actions">
+    <select name="basis" aria-label="Years" onchange="this.form.submit()">{% for k, v in BASES.items() %}<option value="{{ k }}" {{ 'selected' if k == s.basis }}>{{ v }}s</option>{% endfor %}</select>
+    <select name="years" aria-label="How many years" onchange="this.form.submit()">{% for n in (3, 5, 10) %}<option value="{{ n }}" {{ 'selected' if n == s.span }}>Last {{ n }} years</option>{% endfor %}</select>
+    <noscript><button class="btn ghost">Show</button></noscript>
+  </form></div>
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat"><div class="label">Total given</div><div class="value">{{ fg.total|money }}</div><div class="note">{{ s.labels[s.years[0]] }} to {{ s.labels[s.years[-1]] }}</div></div>
+  <div class="stat"><div class="label">Gifts</div><div class="value">{{ fg.count }}</div><div class="note">Average {{ (fg.total / fg.count if fg.count else 0)|money }}</div></div>
+  <div class="stat"><div class="label">Donors</div><div class="value">{{ s.donor_count }}</div><div class="note">Gave at least once</div></div>
+  <div class="stat"><div class="label">{{ s.labels[s.years[-1]] }} so far</div><div class="value">{{ fg.col_totals[s.years[-1]]|money }}</div><div class="note">{% set prior = fg.col_totals[s.years[-2]] if s.years|length > 1 else 0 %}{% if prior %}{{ s.labels[s.years[-2]] }}: {{ prior|money }}{% else %}{{ fg.col_counts[s.years[-1]] }} gifts{% endif %}</div></div>
+</div>
+<div class="panel"><h2>Gifts by fund and year</h2><div class="chart-sub">Each column is a year's gifts, split by fund. The table below has the same numbers.</div>{{ chart }}</div>
+<div class="panel"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">By fund</h2><a href="/reports/giving.csv?basis={{ s.basis }}&years={{ s.span }}&by=fund">Download CSV</a></div>
+{% if fg.rows %}<div class="wide"><table><tr><th>Fund</th>{% for y in s.years %}<th class="num">{{ s.labels[y] }}</th>{% endfor %}<th class="num">Total</th><th class="num">Gifts</th></tr>
+{% for r in fg.rows %}<tr><td><a href="/funds/{{ r.key }}">{{ r.name }}</a></td>{% for y in s.years %}<td class="num">{{ r.by_year[y]|money if r.by_year[y] else "" }}</td>{% endfor %}<td class="num"><b>{{ r.total|money }}</b></td><td class="num">{{ r.count }}</td></tr>{% endfor %}
+<tr class="total"><td><b>Total</b></td>{% for y in s.years %}<td class="num"><b>{{ fg.col_totals[y]|money }}</b></td>{% endfor %}<td class="num"><b>{{ fg.total|money }}</b></td><td class="num"><b>{{ fg.count }}</b></td></tr></table></div>
+{% else %}<p class="muted">No gifts in these years.</p>{% endif %}</div>
+<div class="panel"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">By donor</h2><a href="/reports/giving.csv?basis={{ s.basis }}&years={{ s.span }}&by=donor">Download CSV</a></div>
+{% if dg.rows %}<div class="wide"><table><tr><th>Donor</th>{% for y in s.years %}<th class="num">{{ s.labels[y] }}</th>{% endfor %}<th class="num">Total</th><th class="num">Gifts</th></tr>
+{% for r in dg.rows %}<tr><td><a href="/donors/{{ r.key }}">{{ r.name }}</a></td>{% for y in s.years %}<td class="num">{{ r.by_year[y]|money if r.by_year[y] else "" }}</td>{% endfor %}<td class="num"><b>{{ r.total|money }}</b></td><td class="num">{{ r.count }}</td></tr>{% endfor %}
+<tr class="total"><td><b>Total</b></td>{% for y in s.years %}<td class="num"><b>{{ dg.col_totals[y]|money }}</b></td>{% endfor %}<td class="num"><b>{{ dg.total|money }}</b></td><td class="num"><b>{{ dg.count }}</b></td></tr></table></div>
+{% else %}<p class="muted">No gifts in these years.</p>{% endif %}</div>
+<div class="grid cols-2">
+<div class="panel"><h2>Year-end giving statements</h2>
+  <p class="muted">One printable statement per donor for a calendar year: every gift, totals by fund, and open pledge balances. Print them all at once, or open one from a donor's page.</p>
+  <form method="get" action="/reports/statements" class="actions"><select name="year" aria-label="Statement year">{% for y in stmt_years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}</select><button class="btn">Open statements</button></form>
+</div>
+<div class="panel" id="letterhead"><h2>Letterhead</h2>
+  <p class="muted">Printed at the top of every gift receipt and giving statement.</p>
+  <form method="post" action="/reports/letterhead" class="stack">
+    <label>Organization name<input name="org_name" value="{{ letterhead.org_name }}"></label>
+    <label>Address<textarea name="org_address" rows="3">{{ letterhead.org_address }}</textarea></label>
+    <label>Tax ID (EIN)<input name="org_tax_id" value="{{ letterhead.org_tax_id }}" placeholder="12-3456789"></label>
+    <div><button class="btn">Save letterhead</button></div>
+  </form>
+</div>
+</div>
+{% endblock %}
