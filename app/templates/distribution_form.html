@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Request a distribution{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Request a distribution</h1><div class="sub">On submit, Lantern will post the distribution entry to Campfire, where the approval workflow holds it</div></div></div>
+<div class="panel">
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" class="stack">
+  <div class="row">
+    <label>Fund<select name="fund_id">{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if form.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></label>
+    <label>Amount ($)<input name="amount" value="{{ form.amount or '' }}" inputmode="decimal" required></label>
+  </div>
+  <label>Purpose<input name="purpose" value="{{ form.purpose or '' }}" placeholder="For example, spring scholarships" required></label>
+  <div class="row">
+    <label>Payee <span class="hint">Optional</span><input name="payee" value="{{ form.payee or '' }}"></label>
+    <label>Needed by <span class="hint">Optional</span><input type="date" name="needed_by" value="{{ form.needed_by or '' }}"></label>
+  </div>
+  <label>Requested by<input name="requested_by" value="{{ form.requested_by or '' }}" required></label>
+  <div class="actions"><button class="btn" name="action" value="submit">Submit for approval</button><button class="btn ghost" name="action" value="draft">Save as draft</button></div>
+</form></div>
+{% endblock %}

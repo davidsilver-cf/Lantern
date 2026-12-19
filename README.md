@@ -35,6 +35,20 @@ Override with `CAMPFIRE_SCOPES` (space-separated).
 | `GET /oauth/status` | Admin | Connected workspaces, expiry times, last error. No secrets |
 | `GET /campfire/whoami?tenant_id=` | Admin | Calls Campfire with the stored token to prove it works |
 
+## Staff screens
+
+Sign in at `/login` with the `ADMIN_TOKEN` value (Render shows it in the service's Environment tab).
+
+- **Dashboard**: gifts this year, open pledges, distributions waiting for approval, recent gifts.
+- **Funds**: the 12 funds and 3 pools seeded to match the Endowment Fund and Investment Pool tags in DS - Lantern; edit restriction, pool and spend policy.
+- **Donors**: add donors (each becomes a Campfire customer once posting is built), giving history.
+- **Gifts**: staff entry of checks, wires and stock, optionally against a pledge; each gift gets a printable receipt.
+- **Pledges**: installment schedule with present value (installments due more than a year out are discounted at a rate fixed when the pledge is made, ASC 958-310).
+- **Distributions**: spending requests per fund, saved as drafts or submitted for approval.
+- **Campfire connection**: app credential status, redirect URL, connect button.
+
+Nothing is posted to Campfire yet: records show "Not posted" until posting is built.
+
 ## Setup on Render
 
 1. In Render, choose **New > Blueprint** and point it at this repo. `render.yaml`

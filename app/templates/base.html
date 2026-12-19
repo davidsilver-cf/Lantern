@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Lantern{% endblock %} · Lantern</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="side">
+    <div class="brand">Lantern<span>.</span></div>
+    <a href="/" class="{{ 'on' if nav == 'home' }}">Dashboard</a>
+    <a href="/funds" class="{{ 'on' if nav == 'funds' }}">Funds</a>
+    <a href="/donors" class="{{ 'on' if nav == 'donors' }}">Donors</a>
+    <a href="/gifts" class="{{ 'on' if nav == 'gifts' }}">Gifts</a>
+    <a href="/pledges" class="{{ 'on' if nav == 'pledges' }}">Pledges</a>
+    <a href="/distributions" class="{{ 'on' if nav == 'distributions' }}">Distributions</a>
+    <div class="grow"></div>
+    <a href="/settings" class="{{ 'on' if nav == 'settings' }}">Campfire connection</a>
+    <form method="post" action="/logout"><button>Sign out</button></form>
+  </nav>
+  <main>{% block body %}{% endblock %}</main>
+</div>
+</body>
+</html>

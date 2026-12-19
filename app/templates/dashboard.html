@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% from "_posted.html" import posted %}
+{% block title %}Dashboard{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Dashboard</h1><div class="sub">Endowment activity at a glance</div></div>
+  <div class="actions"><a class="btn ghost" href="/pledges/new">New pledge</a><a class="btn" href="/gifts/new">Record a gift</a></div></div>
+{% if not connected %}<div class="callout">Lantern isn't connected to Campfire yet, so nothing has been posted to the ledger. <a href="/settings">Campfire connection</a></div>{% endif %}
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat"><div class="label">Gifts this year</div><div class="value">{{ stats.gifts_ytd|money }}</div><div class="note">{{ stats.gift_count_ytd }} gifts</div></div>
+  <div class="stat"><div class="label">Open pledges</div><div class="value">{{ stats.pledges_open|money }}</div><div class="note">Still to be paid</div></div>
+  <div class="stat"><div class="label">Distributions waiting</div><div class="value">{{ stats.dist_waiting }}</div><div class="note">For approval in Campfire</div></div>
+  <div class="stat"><div class="label">Funds · donors</div><div class="value">{{ stats.funds }} · {{ stats.donors }}</div><div class="note">{{ stats.unposted }} gifts not posted yet</div></div>
+</div>
+<div class="grid cols-2">
+  <div class="panel"><h2>Recent gifts</h2>
+    {% if recent %}<table><tr><th>Date</th><th>Donor</th><th>Fund</th><th class="num">Amount</th><th></th></tr>
+    {% for g in recent %}<tr><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td><td>{{ g.fund }}</td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}
+    </table>{% else %}<p class="muted">No gifts yet. <a href="/donors/new">Add a donor</a>, then record their gift.</p>{% endif %}
+  </div>
+  <div class="panel"><h2>Gifts by fund</h2>
+    <table><tr><th>Fund</th><th class="num">Given</th></tr>
+    {% for f in by_fund %}<tr><td><a href="/funds/{{ f.id }}">{{ f.number }} {{ f.name }}</a></td><td class="num">{{ f.given|money }}</td></tr>{% endfor %}
+    </table><p><a href="/funds">All funds</a></p>
+  </div>
+</div>
+{% endblock %}

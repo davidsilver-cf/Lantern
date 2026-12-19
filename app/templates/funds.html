@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Funds{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Funds</h1><div class="sub">Each fund is an Endowment Fund tag in Campfire</div></div></div>
+<div class="panel"><table>
+<tr><th>Fund</th><th>Restriction</th><th>Pool</th><th class="num">Spend rate</th><th class="num">Gifts</th><th class="num">Distributed</th></tr>
+{% for f in funds %}<tr>
+  <td><a href="/funds/{{ f.id }}">{{ f.number }} {{ f.name }}</a>{% if f.is_operating %} <span class="badge accent">Operating</span>{% endif %}</td>
+  <td>{{ RESTRICTIONS[f.restriction] }}</td><td>{{ f.pool or "" }}</td>
+  <td class="num">{{ f.spend_rate|pct }}</td><td class="num">{{ f.given|money }}</td><td class="num">{{ f.distributed|money }}</td>
+</tr>{% endfor %}
+</table></div>
+{% endblock %}

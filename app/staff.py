@@ -1,0 +1,556 @@
+"""Staff screens: funds, donors, gifts, pledges and distributions.
+
+Server-rendered pages behind a staff sign-in (the ADMIN_TOKEN). Nothing here
+posts to Campfire yet: each record shows "Not posted" until posting is built.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from . import pledges as pledge_math
+
+TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+COOKIE = "lantern_staff"
+
+RESTRICTIONS = {
+    "permanent": "Permanently restricted",
+    "temporary": "Temporarily restricted",
+    "board": "Board-designated",
+    "pass_through": "Pass-through",
+}
+SPEND_BASES = {
+    "trailing_12q": "Trailing 12-quarter average",
+    "trailing_20q": "Trailing 20-quarter average",
+    "prior_year_end": "Prior year-end market value",
+}
+METHODS = {"check": "Check", "wire": "Wire", "stock": "Stock", "cash": "Cash"}
+FREQUENCIES = {"annual": "Annual", "quarterly": "Quarterly", "monthly": "Monthly"}
+DONOR_KINDS = {"individual": "Individual", "household": "Household", "organization": "Organization"}
+DIST_STATUS = {"draft": "Draft", "submitted": "Waiting for approval", "approved": "Approved", "rejected": "Rejected"}
+
+
+def money(value) -> str:
+    if value is None:
+        return ""
+    return f"${Decimal(value):,.2f}"
+
+
+def pct(value) -> str:
+    return f"{Decimal(value) * 100:.2f}%"
+
+
+TEMPLATES.env.filters["money"] = money
+TEMPLATES.env.filters["pct"] = pct
+TEMPLATES.env.globals.update(
+    RESTRICTIONS=RESTRICTIONS, SPEND_BASES=SPEND_BASES, METHODS=METHODS,
+    FREQUENCIES=FREQUENCIES, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
+)
+
+
+# ---------- sign-in ----------
+
+def session_value(admin_token: str) -> str:
+    return hmac.new(admin_token.encode(), b"lantern-staff-session", hashlib.sha256).hexdigest()
+
+
+def is_staff(request: Request) -> bool:
+    supplied = request.cookies.get(COOKIE, "")
+    return hmac.compare_digest(supplied, session_value(request.app.state.settings.admin_token))
+
+
+class NeedsLogin(Exception):
+    pass
+
+
+def require_staff(request: Request) -> None:
+    if not is_staff(request):
+        raise NeedsLogin()
+
+
+router = APIRouter()
+staff = APIRouter(dependencies=[Depends(require_staff)])
+
+
+def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
+    return TEMPLATES.TemplateResponse(request, name, ctx, status_code=status_code)
+
+
+def rows(conn, sql: str, params=()) -> list[dict]:
+    cur = conn.execute(sql, params)
+    cols = [c.name for c in cur.description]
+    return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def one(conn, sql: str, params=()) -> dict:
+    found = rows(conn, sql, params)
+    if not found:
+        raise HTTPException(status_code=404, detail="Not found")
+    return found[0]
+
+
+def db(request: Request):
+    return request.app.state.pool.connection()
+
+
+def parse_amount(raw: str, label: str = "Amount") -> Decimal:
+    try:
+        value = Decimal(raw.replace(",", "").replace("$", "").strip())
+    except InvalidOperation:
+        raise ValueError(f"{label} must be a number") from None
+    if value <= 0:
+        raise ValueError(f"{label} must be more than zero")
+    return value.quantize(Decimal("0.01"))
+
+
+def parse_date(raw: str, label: str) -> date:
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        raise ValueError(f"{label} must be a date") from None
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_form(request: Request):
+    return render(request, "login.html", error=None)
+
+
+@router.post("/login")
+def login(request: Request, token: str = Form(...)):
+    expected = request.app.state.settings.admin_token
+    if not hmac.compare_digest(token.strip(), expected):
+        return render(request, "login.html", status_code=401, error="That staff key is not right.")
+    resp = RedirectResponse("/", status_code=303)
+    resp.set_cookie(
+        COOKIE, session_value(expected), httponly=True, samesite="lax",
+        secure=request.url.scheme == "https", max_age=12 * 3600,
+    )
+    return resp
+
+
+@router.post("/logout")
+def logout():
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(COOKIE)
+    return resp
+
+
+# ---------- dashboard ----------
+
+@staff.get("/", response_class=HTMLResponse)
+def dashboard(request: Request):
+    year_start = date(date.today().year, 1, 1)
+    with db(request) as conn:
+        stats = one(conn, """
+            SELECT
+              (SELECT count(*) FROM fund) AS funds,
+              (SELECT count(*) FROM donor) AS donors,
+              (SELECT coalesce(sum(amount), 0) FROM gift WHERE gift_date >= %s) AS gifts_ytd,
+              (SELECT count(*) FROM gift WHERE gift_date >= %s) AS gift_count_ytd,
+              (SELECT coalesce(sum(p.total_amount), 0) - coalesce(sum(paid.amount), 0)
+                 FROM pledge p
+                 LEFT JOIN LATERAL (SELECT sum(amount) AS amount FROM gift g WHERE g.pledge_id = p.id) paid ON TRUE
+                 WHERE p.status = 'active') AS pledges_open,
+              (SELECT count(*) FROM distribution WHERE status = 'submitted') AS dist_waiting,
+              (SELECT count(*) FROM gift WHERE campfire_je_id IS NULL) AS unposted
+        """, (year_start, year_start))
+        recent = rows(conn, """
+            SELECT g.id, g.gift_date, g.amount, g.method, d.name AS donor, d.id AS donor_id,
+                   f.number || ' ' || f.name AS fund, g.campfire_je_id
+            FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+            ORDER BY g.gift_date DESC, g.id DESC LIMIT 8
+        """)
+        by_fund = rows(conn, """
+            SELECT f.id, f.number, f.name, coalesce(sum(g.amount), 0) AS given
+            FROM fund f LEFT JOIN gift g ON g.fund_id = f.id
+            GROUP BY f.id ORDER BY given DESC, f.number LIMIT 6
+        """)
+        connected = rows(conn, "SELECT tenant_name FROM campfire_connection WHERE revoked_at IS NULL")
+    return render(request, "dashboard.html", nav="home", stats=stats, recent=recent,
+                  by_fund=by_fund, connected=connected)
+
+
+# ---------- funds ----------
+
+@staff.get("/funds", response_class=HTMLResponse)
+def funds(request: Request):
+    with db(request) as conn:
+        items = rows(conn, """
+            SELECT f.*, p.name AS pool,
+                   coalesce((SELECT sum(amount) FROM gift WHERE fund_id = f.id), 0) AS given,
+                   coalesce((SELECT sum(amount) FROM distribution
+                             WHERE fund_id = f.id AND status = 'approved'), 0) AS distributed
+            FROM fund f LEFT JOIN pool p ON p.id = f.pool_id ORDER BY f.number
+        """)
+    return render(request, "funds.html", nav="funds", funds=items)
+
+
+@staff.get("/funds/{fund_id}", response_class=HTMLResponse)
+def fund_detail(request: Request, fund_id: int):
+    with db(request) as conn:
+        fund = one(conn, """
+            SELECT f.*, p.name AS pool FROM fund f LEFT JOIN pool p ON p.id = f.pool_id WHERE f.id = %s
+        """, (fund_id,))
+        gifts = rows(conn, """
+            SELECT g.*, d.name AS donor FROM gift g JOIN donor d ON d.id = g.donor_id
+            WHERE g.fund_id = %s ORDER BY g.gift_date DESC, g.id DESC
+        """, (fund_id,))
+        dists = rows(conn, "SELECT * FROM distribution WHERE fund_id = %s ORDER BY created_at DESC", (fund_id,))
+        open_pledges = rows(conn, """
+            SELECT p.*, d.name AS donor FROM pledge p JOIN donor d ON d.id = p.donor_id
+            WHERE p.fund_id = %s AND p.status = 'active' ORDER BY p.pledge_date DESC
+        """, (fund_id,))
+    return render(request, "fund_detail.html", nav="funds", fund=fund, gifts=gifts,
+                  dists=dists, pledges=open_pledges)
+
+
+@staff.get("/funds/{fund_id}/edit", response_class=HTMLResponse)
+def fund_edit_form(request: Request, fund_id: int):
+    with db(request) as conn:
+        fund = one(conn, "SELECT * FROM fund WHERE id = %s", (fund_id,))
+        pools = rows(conn, "SELECT * FROM pool ORDER BY name")
+    return render(request, "fund_form.html", nav="funds", fund=fund, pools=pools, error=None)
+
+
+@staff.post("/funds/{fund_id}/edit")
+def fund_edit(
+    request: Request, fund_id: int,
+    name: str = Form(...), restriction: str = Form(...), spend_basis: str = Form(...),
+    spend_rate: str = Form(...), pool_id: int = Form(...), is_operating: str | None = Form(None),
+):
+    try:
+        if restriction not in RESTRICTIONS or spend_basis not in SPEND_BASES:
+            raise ValueError("Pick a restriction and a spend basis from the list")
+        rate = Decimal(spend_rate) / 100
+        if not Decimal(0) <= rate <= Decimal("0.2"):
+            raise ValueError("Spend rate must be between 0% and 20%")
+    except (ValueError, InvalidOperation) as exc:
+        with db(request) as conn:
+            fund = one(conn, "SELECT * FROM fund WHERE id = %s", (fund_id,))
+            pools = rows(conn, "SELECT * FROM pool ORDER BY name")
+        msg = str(exc) if isinstance(exc, ValueError) else "Spend rate must be a number"
+        return render(request, "fund_form.html", status_code=400, nav="funds", fund=fund, pools=pools, error=msg)
+    with db(request) as conn:
+        conn.execute("""
+            UPDATE fund SET name = %s, restriction = %s, spend_basis = %s, spend_rate = %s,
+                   pool_id = %s, is_operating = %s WHERE id = %s
+        """, (name.strip(), restriction, spend_basis, rate, pool_id, bool(is_operating), fund_id))
+    return RedirectResponse(f"/funds/{fund_id}", status_code=303)
+
+
+# ---------- donors ----------
+
+@staff.get("/donors", response_class=HTMLResponse)
+def donors(request: Request, q: str = ""):
+    with db(request) as conn:
+        items = rows(conn, """
+            SELECT d.*, coalesce(sum(g.amount), 0) AS given, max(g.gift_date) AS last_gift,
+                   (SELECT count(*) FROM pledge p WHERE p.donor_id = d.id AND p.status = 'active') AS pledges
+            FROM donor d LEFT JOIN gift g ON g.donor_id = d.id
+            WHERE %s = '' OR d.name ILIKE '%%' || %s || '%%' OR d.email ILIKE '%%' || %s || '%%'
+            GROUP BY d.id ORDER BY d.name
+        """, (q, q, q))
+    return render(request, "donors.html", nav="donors", donors=items, q=q)
+
+
+@staff.get("/donors/new", response_class=HTMLResponse)
+def donor_new_form(request: Request):
+    return render(request, "donor_form.html", nav="donors", donor={}, error=None)
+
+
+@staff.post("/donors/new")
+def donor_new(
+    request: Request, name: str = Form(...), kind: str = Form("individual"),
+    email: str = Form(""), phone: str = Form(""), address: str = Form(""), notes: str = Form(""),
+):
+    if kind not in DONOR_KINDS or not name.strip():
+        return render(request, "donor_form.html", status_code=400, nav="donors",
+                      donor={"name": name, "kind": kind, "email": email, "phone": phone,
+                             "address": address, "notes": notes},
+                      error="A donor needs a name and a type.")
+    with db(request) as conn:
+        donor_id = conn.execute("""
+            INSERT INTO donor (kind, name, email, phone, address, notes)
+            VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+        """, (kind, name.strip(), email.strip() or None, phone.strip() or None,
+              address.strip() or None, notes.strip() or None)).fetchone()[0]
+    return RedirectResponse(f"/donors/{donor_id}", status_code=303)
+
+
+@staff.get("/donors/{donor_id}", response_class=HTMLResponse)
+def donor_detail(request: Request, donor_id: int):
+    with db(request) as conn:
+        donor = one(conn, "SELECT * FROM donor WHERE id = %s", (donor_id,))
+        gifts = rows(conn, """
+            SELECT g.*, f.number || ' ' || f.name AS fund FROM gift g JOIN fund f ON f.id = g.fund_id
+            WHERE g.donor_id = %s ORDER BY g.gift_date DESC, g.id DESC
+        """, (donor_id,))
+        donor_pledges = rows(conn, """
+            SELECT p.*, f.number || ' ' || f.name AS fund FROM pledge p JOIN fund f ON f.id = p.fund_id
+            WHERE p.donor_id = %s ORDER BY p.pledge_date DESC
+        """, (donor_id,))
+    total = sum((g["amount"] for g in gifts), Decimal(0))
+    return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=gifts,
+                  pledges=donor_pledges, total=total)
+
+
+# ---------- gifts ----------
+
+def gift_form_lists(conn) -> dict:
+    return {
+        "donors": rows(conn, "SELECT id, name FROM donor ORDER BY name"),
+        "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
+        "pledges": rows(conn, """
+            SELECT p.id, d.name AS donor, f.number AS fund, p.total_amount
+            FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
+            WHERE p.status = 'active' ORDER BY d.name
+        """),
+    }
+
+
+@staff.get("/gifts", response_class=HTMLResponse)
+def gifts(request: Request):
+    with db(request) as conn:
+        items = rows(conn, """
+            SELECT g.*, d.name AS donor, f.number || ' ' || f.name AS fund
+            FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+            ORDER BY g.gift_date DESC, g.id DESC
+        """)
+    return render(request, "gifts.html", nav="gifts", gifts=items)
+
+
+@staff.get("/gifts/new", response_class=HTMLResponse)
+def gift_new_form(request: Request, donor_id: int | None = None, pledge_id: int | None = None):
+    with db(request) as conn:
+        lists = gift_form_lists(conn)
+        gift = {"donor_id": donor_id, "pledge_id": pledge_id, "gift_date": date.today().isoformat(), "method": "check"}
+        if pledge_id:
+            p = one(conn, "SELECT donor_id, fund_id FROM pledge WHERE id = %s", (pledge_id,))
+            gift.update(donor_id=p["donor_id"], fund_id=p["fund_id"])
+    return render(request, "gift_form.html", nav="gifts", gift=gift, error=None, **lists)
+
+
+@staff.post("/gifts/new")
+def gift_new(
+    request: Request, donor_id: int = Form(...), fund_id: int = Form(...),
+    gift_date: str = Form(...), amount: str = Form(...), method: str = Form(...),
+    reference: str = Form(""), stock_symbol: str = Form(""), stock_shares: str = Form(""),
+    memo: str = Form(""), pledge_id: str = Form(""),
+):
+    form = locals().copy()
+    form.pop("request")
+    try:
+        value = parse_amount(amount)
+        when = parse_date(gift_date, "Gift date")
+        if method not in METHODS:
+            raise ValueError("Pick a payment method")
+        shares = None
+        if method == "stock":
+            if not stock_symbol.strip() or not stock_shares.strip():
+                raise ValueError("A stock gift needs the symbol and the number of shares")
+            try:
+                shares = Decimal(stock_shares)
+            except InvalidOperation:
+                raise ValueError("Shares must be a number") from None
+        pledge = int(pledge_id) if pledge_id else None
+    except ValueError as exc:
+        with db(request) as conn:
+            lists = gift_form_lists(conn)
+        return render(request, "gift_form.html", status_code=400, nav="gifts", gift=form,
+                      error=str(exc), **lists)
+    with db(request) as conn:
+        gift_id = conn.execute("""
+            INSERT INTO gift (donor_id, fund_id, pledge_id, gift_date, amount, method, reference,
+                              stock_symbol, stock_shares, memo)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+        """, (donor_id, fund_id, pledge, when, value, method, reference.strip() or None,
+              stock_symbol.strip().upper() or None, shares, memo.strip() or None)).fetchone()[0]
+        conn.execute("UPDATE gift SET receipt_number = %s WHERE id = %s",
+                     (f"R-{when.year}-{gift_id:05d}", gift_id))
+    return RedirectResponse(f"/gifts/{gift_id}/receipt", status_code=303)
+
+
+@staff.get("/gifts/{gift_id}/receipt", response_class=HTMLResponse)
+def gift_receipt(request: Request, gift_id: int):
+    with db(request) as conn:
+        gift = one(conn, """
+            SELECT g.*, d.name AS donor, d.address, f.name AS fund
+            FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+            WHERE g.id = %s
+        """, (gift_id,))
+    return render(request, "receipt.html", nav="gifts", gift=gift)
+
+
+# ---------- pledges ----------
+
+def pledge_form_lists(conn) -> dict:
+    return {
+        "donors": rows(conn, "SELECT id, name FROM donor ORDER BY name"),
+        "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
+    }
+
+
+@staff.get("/pledges", response_class=HTMLResponse)
+def pledges(request: Request):
+    with db(request) as conn:
+        items = rows(conn, """
+            SELECT p.*, d.name AS donor, f.number || ' ' || f.name AS fund,
+                   coalesce((SELECT sum(amount) FROM gift WHERE pledge_id = p.id), 0) AS paid
+            FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
+            ORDER BY p.pledge_date DESC, p.id DESC
+        """)
+    return render(request, "pledges.html", nav="pledges", pledges=items)
+
+
+@staff.get("/pledges/new", response_class=HTMLResponse)
+def pledge_new_form(request: Request, donor_id: int | None = None):
+    today = date.today().isoformat()
+    with db(request) as conn:
+        lists = pledge_form_lists(conn)
+    form = {"donor_id": donor_id, "pledge_date": today, "first_due": today, "installments": "5",
+            "frequency": "annual", "discount_rate": "4.00"}
+    return render(request, "pledge_form.html", nav="pledges", form=form, preview=None, error=None, **lists)
+
+
+@staff.post("/pledges/new")
+def pledge_new(
+    request: Request, donor_id: int = Form(...), fund_id: int = Form(...),
+    pledge_date: str = Form(...), total_amount: str = Form(...), installments: int = Form(...),
+    frequency: str = Form(...), first_due: str = Form(...), discount_rate: str = Form("0"),
+    action: str = Form("preview"),
+):
+    form = locals().copy()
+    form.pop("request")
+    try:
+        total = parse_amount(total_amount, "Pledge amount")
+        made = parse_date(pledge_date, "Pledge date")
+        first = parse_date(first_due, "First payment date")
+        if first < made:
+            raise ValueError("The first payment can't be before the pledge date")
+        try:
+            rate = Decimal(discount_rate or "0") / 100
+        except InvalidOperation:
+            raise ValueError("Discount rate must be a number") from None
+        sched = pledge_math.schedule(total, installments, frequency, first, made, rate)
+    except ValueError as exc:
+        with db(request) as conn:
+            lists = pledge_form_lists(conn)
+        return render(request, "pledge_form.html", status_code=400, nav="pledges", form=form,
+                      preview=None, error=str(exc), **lists)
+    pv = pledge_math.present_value(sched)
+    if action != "save":
+        with db(request) as conn:
+            lists = pledge_form_lists(conn)
+        return render(request, "pledge_form.html", nav="pledges", form=form,
+                      preview={"rows": sched, "pv": pv, "total": total, "discount": total - pv},
+                      error=None, **lists)
+    with db(request) as conn:
+        pledge_id = conn.execute("""
+            INSERT INTO pledge (donor_id, fund_id, pledge_date, total_amount, installments, frequency,
+                                first_due, discount_rate, present_value)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+        """, (donor_id, fund_id, made, total, installments, frequency, first, rate, pv)).fetchone()[0]
+        for r in sched:
+            conn.execute(
+                "INSERT INTO pledge_installment (pledge_id, seq, due_date, amount) VALUES (%s, %s, %s, %s)",
+                (pledge_id, r.seq, r.due_date, r.amount),
+            )
+    return RedirectResponse(f"/pledges/{pledge_id}", status_code=303)
+
+
+@staff.get("/pledges/{pledge_id}", response_class=HTMLResponse)
+def pledge_detail(request: Request, pledge_id: int):
+    with db(request) as conn:
+        pledge = one(conn, """
+            SELECT p.*, d.name AS donor, f.number || ' ' || f.name AS fund
+            FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
+            WHERE p.id = %s
+        """, (pledge_id,))
+        sched = rows(conn, "SELECT * FROM pledge_installment WHERE pledge_id = %s ORDER BY seq", (pledge_id,))
+        payments = rows(conn, "SELECT * FROM gift WHERE pledge_id = %s ORDER BY gift_date", (pledge_id,))
+    paid = sum((g["amount"] for g in payments), Decimal(0))
+    return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, schedule=sched,
+                  payments=payments, paid=paid)
+
+
+# ---------- distributions ----------
+
+@staff.get("/distributions", response_class=HTMLResponse)
+def distributions(request: Request):
+    with db(request) as conn:
+        items = rows(conn, """
+            SELECT x.*, f.number || ' ' || f.name AS fund
+            FROM distribution x JOIN fund f ON f.id = x.fund_id ORDER BY x.created_at DESC
+        """)
+    return render(request, "distributions.html", nav="distributions", items=items)
+
+
+@staff.get("/distributions/new", response_class=HTMLResponse)
+def distribution_new_form(request: Request):
+    with db(request) as conn:
+        funds_list = rows(conn, "SELECT id, number, name FROM fund ORDER BY number")
+    return render(request, "distribution_form.html", nav="distributions", funds=funds_list, form={}, error=None)
+
+
+@staff.post("/distributions/new")
+def distribution_new(
+    request: Request, fund_id: int = Form(...), amount: str = Form(...), purpose: str = Form(...),
+    payee: str = Form(""), requested_by: str = Form(...), needed_by: str = Form(""),
+    action: str = Form("draft"),
+):
+    form = locals().copy()
+    form.pop("request")
+    try:
+        value = parse_amount(amount)
+        needed = parse_date(needed_by, "Needed by") if needed_by else None
+        if not purpose.strip() or not requested_by.strip():
+            raise ValueError("Say what the money is for and who is asking")
+    except ValueError as exc:
+        with db(request) as conn:
+            funds_list = rows(conn, "SELECT id, number, name FROM fund ORDER BY number")
+        return render(request, "distribution_form.html", status_code=400, nav="distributions",
+                      funds=funds_list, form=form, error=str(exc))
+    status = "submitted" if action == "submit" else "draft"
+    with db(request) as conn:
+        conn.execute("""
+            INSERT INTO distribution (fund_id, amount, purpose, payee, requested_by, needed_by, status,
+                                      submitted_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END)
+        """, (fund_id, value, purpose.strip(), payee.strip() or None, requested_by.strip(), needed,
+              status, status))
+    return RedirectResponse("/distributions", status_code=303)
+
+
+@staff.post("/distributions/{dist_id}/submit")
+def distribution_submit(request: Request, dist_id: int):
+    with db(request) as conn:
+        conn.execute("""
+            UPDATE distribution SET status = 'submitted', submitted_at = now()
+            WHERE id = %s AND status = 'draft'
+        """, (dist_id,))
+    return RedirectResponse("/distributions", status_code=303)
+
+
+# ---------- Campfire connection ----------
+
+@staff.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request):
+    with db(request) as conn:
+        conns = rows(conn, """
+            SELECT tenant_id, tenant_name, connected_at, refreshed_at, revoked_at, last_error
+            FROM campfire_connection ORDER BY connected_at
+        """)
+    return render(request, "settings.html", nav="settings", connections=conns,
+                  configured=request.app.state.settings.campfire_configured,
+                  callback=request.app.state.settings.redirect_uri)
+
+
+router.include_router(staff)

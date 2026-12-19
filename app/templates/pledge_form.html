@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}New pledge{% endblock %}
+{% block body %}
+<div class="head"><div><h1>New pledge</h1><div class="sub">Installments due more than a year out are discounted to present value (ASC 958-310)</div></div></div>
+<div class="panel">
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" class="stack">
+  <div class="row">
+    <label>Donor<select name="donor_id" required>{% for d in donors %}<option value="{{ d.id }}" {{ 'selected' if form.donor_id == d.id }}>{{ d.name }}</option>{% endfor %}</select></label>
+    <label>Fund<select name="fund_id" required>{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if form.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></label>
+  </div>
+  <div class="row">
+    <label>Pledge date<input type="date" name="pledge_date" value="{{ form.pledge_date }}" required></label>
+    <label>Total pledged ($)<input name="total_amount" value="{{ form.total_amount or '' }}" inputmode="decimal" required></label>
+  </div>
+  <div class="row">
+    <label>Installments<input type="number" min="1" max="120" name="installments" value="{{ form.installments }}" required></label>
+    <label>Frequency<select name="frequency">{% for k, v in FREQUENCIES.items() %}<option value="{{ k }}" {{ 'selected' if form.frequency == k }}>{{ v }}</option>{% endfor %}</select></label>
+  </div>
+  <div class="row">
+    <label>First payment due<input type="date" name="first_due" value="{{ form.first_due }}" required></label>
+    <label>Discount rate (%) <span class="hint">Risk-adjusted, fixed when the pledge is made</span><input name="discount_rate" value="{{ form.discount_rate }}" inputmode="decimal"></label>
+  </div>
+  <div class="actions"><button class="btn ghost" name="action" value="preview">Preview schedule</button>{% if preview %}<button class="btn" name="action" value="save">Save pledge</button>{% endif %}</div>
+</form></div>
+{% if preview %}
+<div class="panel"><h2>Billing schedule</h2>
+<p class="muted">Campfire will invoice these installments once the pledge contract is created there.</p>
+<table><tr><th>#</th><th>Due</th><th class="num">Amount</th><th class="num">Present value</th></tr>
+{% for r in preview.rows %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td><td class="num">{{ r.present_value|money }}</td></tr>{% endfor %}
+<tr><td></td><td><b>Total</b></td><td class="num"><b>{{ preview.total|money }}</b></td><td class="num"><b>{{ preview.pv|money }}</b></td></tr></table>
+<p>Contribution revenue now: <b>{{ preview.pv|money }}</b>. Discount to unwind over the term: <b>{{ preview.discount|money }}</b>.</p>
+</div>{% endif %}
+{% endblock %}
