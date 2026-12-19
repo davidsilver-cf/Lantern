@@ -8,17 +8,19 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from . import pledges as pledge_math
 from . import pools as pool_math
+from . import statements as stmt
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -39,6 +41,8 @@ FREQUENCIES = {"annual": "Annual", "quarterly": "Quarterly", "monthly": "Monthly
 DONOR_KINDS = {"individual": "Individual", "household": "Household", "organization": "Organization"}
 VALUATION_FREQ = {"monthly": "Monthly", "quarterly": "Quarterly"}
 DIST_STATUS = {"draft": "Draft", "submitted": "Waiting for approval", "approved": "Approved", "rejected": "Rejected"}
+STATEMENT_TARGET = {"period_end": "Period end", "income": "Income", "realized_gl": "Realized gain/loss",
+                    "management_fee": "Management fee", "other_fees": "Other fees", "market_value": "Ending valuation"}
 
 
 def money(value) -> str:
@@ -69,6 +73,7 @@ TEMPLATES.env.filters["units"] = units_fmt
 TEMPLATES.env.globals.update(
     RESTRICTIONS=RESTRICTIONS, SPEND_BASES=SPEND_BASES, METHODS=METHODS,
     FREQUENCIES=FREQUENCIES, VALUATION_FREQ=VALUATION_FREQ, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
+    STATEMENT_LABELS=stmt.LABELS, STATEMENT_TARGET=STATEMENT_TARGET,
 )
 
 
@@ -634,7 +639,8 @@ def pools(request: Request):
     return render(request, "pools.html", nav="pools", pools=items, total=total)
 
 
-def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, error=None, status_code=200):
+def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, error=None, status_code=200,
+              imported=None, import_error=None):
     pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
     history = rows(conn, "SELECT * FROM pool_valuation WHERE pool_id = %s ORDER BY period_end DESC", (pool_id,))
     latest = history[0] if history else None
@@ -647,7 +653,8 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
     funds_in = rows(conn, "SELECT id, number, name FROM fund WHERE pool_id = %s ORDER BY number", (pool_id,))
     return render(request, "pool_detail.html", status_code=status_code, nav="pools", pool=pool,
                   history=history, latest=latest, holdings=holdings, funds_in=funds_in, form=form,
-                  preview=preview, error=error, names=fund_names(conn))
+                  preview=preview, error=error, names=fund_names(conn), imported=imported,
+                  import_error=import_error, claude_reader=stmt.claude_available())
 
 
 @staff.get("/pools/{pool_id}", response_class=HTMLResponse)
@@ -660,11 +667,11 @@ def pool_detail(request: Request, pool_id: int):
 def pool_valuation_new(
     request: Request, pool_id: int, period_end: str = Form(...), frequency: str = Form(...),
     market_value: str = Form(...), income: str = Form("0"), realized_gl: str = Form("0"), management_fee: str = Form("0"),
-    other_fees: str = Form("0"), notes: str = Form(""), action: str = Form("preview"),
+    other_fees: str = Form("0"), notes: str = Form(""), action: str = Form("preview"), statement_id: str = Form(""),
 ):
     form = {"period_end": period_end, "frequency": frequency, "market_value": market_value,
             "income": income, "realized_gl": realized_gl, "management_fee": management_fee, "other_fees": other_fees,
-            "notes": notes}
+            "notes": notes, "statement_id": statement_id}
     with db(request) as conn:
         pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
         try:
@@ -678,18 +685,24 @@ def pool_valuation_new(
             inc = parse_money(income, "Income", allow_negative=True)
             result, prior = compute_valuation(conn, pool, end, mv, mfee, ofee, realized, inc)
         except ValueError as exc:
-            return pool_page(request, conn, pool_id, form, error=str(exc), status_code=400)
+            return pool_page(request, conn, pool_id, form, error=str(exc), status_code=400,
+                             imported=load_import(conn, pool_id, statement_id))
         if action != "save":
-            return pool_page(request, conn, pool_id, form, preview={"result": result, "prior": prior})
+            imported = load_import(conn, pool_id, statement_id)
+            if imported:
+                imported["checks"] = statement_checks(imported["ex"], prior, result)
+            return pool_page(request, conn, pool_id, form, preview={"result": result, "prior": prior},
+                             imported=imported)
+        sid = int(statement_id) if statement_id.isdigit() and load_import(conn, pool_id, statement_id) else None
         vid = conn.execute("""
             INSERT INTO pool_valuation (pool_id, period_end, frequency, market_value, opening_value,
                 contributions, distributions, net_flows, income, realized_gl, unrealized_gl, management_fee, other_fees,
-                gain, units_begin, units_new, total_units, unit_value_begin, unit_value, notes)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+                gain, units_begin, units_new, total_units, unit_value_begin, unit_value, notes, statement_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """, (pool_id, end, frequency, mv, result.opening_value, result.contributions, result.distributions,
               result.net_flows, result.income, result.realized, result.unrealized, result.management_fee, result.other_fees, result.gain,
               result.units_begin, result.units_new, result.total_units, result.unit_value_open,
-              result.unit_value_close, notes.strip() or None)).fetchone()[0]
+              result.unit_value_close, notes.strip() or None, sid)).fetchone()[0]
         for a in result.allocations:
             conn.execute("""
                 INSERT INTO pool_allocation (valuation_id, fund_id, opening_balance, contributions, distributions,
@@ -782,6 +795,119 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int):
         a["realized"] = a["realized_gl"]
     return render(request, "pool_valuation.html", nav="pools", pool=pool, val=val, prior=prior,
                   summary_=summary, allocs=allocs, donor_rows=donor_rows, is_latest=is_latest)
+
+
+def _json_value(value):
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def load_import(conn, pool_id: int, statement_id) -> dict | None:
+    """The stored extraction for a statement imported to this pool, rebuilt for display."""
+    if not str(statement_id or "").isdigit():
+        return None
+    found = rows(conn, "SELECT id, filename, reader, extracted, uploaded_at FROM statement_import "
+                       "WHERE id = %s AND pool_id = %s", (int(statement_id), pool_id))
+    if not found:
+        return None
+    row = found[0]
+    data = row["extracted"]
+    ex = stmt.Extraction(source=row["reader"], account_name=data.get("account_name"), custodian=data.get("custodian"),
+                         period_start=stmt._date(data.get("period_start")), notes=data.get("notes", []))
+    for key in stmt.LABELS:
+        raw = data.get("values", {}).get(key)
+        ex.values[key] = stmt._date(raw) if key == "period_end" else (Decimal(raw) if raw is not None else None)
+    return {"id": row["id"], "filename": row["filename"], "ex": ex, "checks": []}
+
+
+def statement_checks(ex: "stmt.Extraction", prior: dict | None, result) -> list[dict]:
+    """Compare what the statement says with what Lantern already knows. Differences are flags, not errors."""
+    v = ex.values
+    checks = []
+
+    def add(label, statement_value, lantern_value, note):
+        if statement_value is None:
+            return
+        diff = (statement_value - lantern_value) if lantern_value is not None else None
+        checks.append({"label": label, "statement": statement_value, "lantern": lantern_value,
+                       "ok": diff is not None and abs(diff) < Decimal("1.00"), "note": note})
+
+    add("Beginning value", v.get("beginning_value"), prior["market_value"] if prior else None,
+        "Lantern's last ending valuation" if prior else "No earlier valuation in Lantern")
+    if v.get("contributions") is not None:
+        add("Contributions", v["contributions"], result.contributions, "Gifts to this pool's funds in the period")
+    if v.get("withdrawals") is not None:
+        add("Withdrawals", v["withdrawals"], result.distributions, "Approved distributions in the period")
+    if v.get("unrealized_gl") is not None:
+        add("Unrealized gain/loss", v["unrealized_gl"], result.unrealized,
+            "Lantern's balancing figure (ending minus everything else)")
+    parts = [v.get(k) for k in ("beginning_value", "market_value")]
+    if all(p is not None for p in parts):
+        z = Decimal(0)
+        rolled = (v["beginning_value"] + (v.get("contributions") or z) - (v.get("withdrawals") or z)
+                  + (v.get("income") or z) + (v.get("realized_gl") or z) + (v.get("unrealized_gl") or z)
+                  - (v.get("management_fee") or z) - (v.get("other_fees") or z))
+        checks.append({"label": "Statement adds up", "statement": v["market_value"], "lantern": rolled,
+                       "ok": abs(v["market_value"] - rolled) < Decimal("1.00"),
+                       "note": "Beginning plus flows, income, gains and fees, as read from the statement"})
+    return checks
+
+
+@staff.post("/pools/{pool_id}/statements")
+async def pool_statement_import(request: Request, pool_id: int, statement: UploadFile = File(...)):
+    data = await statement.read(stmt.MAX_BYTES + 1)
+    filename = (statement.filename or "statement.pdf")[:200]
+    with db(request) as conn:
+        pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+        try:
+            ex = stmt.extract(data)
+        except stmt.StatementError as exc:
+            return pool_page(request, conn, pool_id, {"frequency": "quarterly"}, import_error=str(exc),
+                             status_code=400)
+        except Exception as exc:  # network or API trouble: keep the page usable
+            return pool_page(request, conn, pool_id, {"frequency": "quarterly"}, status_code=502,
+                             import_error=f"The statement reader failed ({exc.__class__.__name__}). "
+                                          "Try again or enter the valuation by hand.")
+        extracted = {"account_name": ex.account_name, "custodian": ex.custodian,
+                     "period_start": _json_value(ex.period_start), "notes": ex.notes,
+                     "values": {k: _json_value(val) for k, val in ex.values.items()}}
+        sid = conn.execute("""
+            INSERT INTO statement_import (pool_id, filename, sha256, size_bytes, reader, extracted, pdf)
+            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
+        """, (pool_id, filename, hashlib.sha256(data).hexdigest(), len(data), ex.source,
+              json.dumps(extracted), data)).fetchone()[0]
+        form = ex.form()
+        form.update(frequency=ex.guess_frequency() or "quarterly", statement_id=str(sid),
+                    notes=f"Imported from {filename}")
+        imported = load_import(conn, pool_id, sid)
+        preview = None
+        try:
+            end = parse_date(form["period_end"], "Period end")
+            mv = parse_money(form["market_value"], "Ending valuation")
+            result, prior = compute_valuation(
+                conn, pool, end, mv, parse_money(form["management_fee"], "Management fee"),
+                parse_money(form["other_fees"], "Other fees"),
+                parse_money(form["realized_gl"], "Realized gain/loss", allow_negative=True),
+                parse_money(form["income"], "Income", allow_negative=True))
+            preview = {"result": result, "prior": prior}
+            imported["checks"] = statement_checks(ex, prior, result)
+            error = None
+        except ValueError as exc:
+            error = f"Check the imported figures: {exc}"
+        return pool_page(request, conn, pool_id, form, preview=preview, error=error, imported=imported)
+
+
+@staff.get("/pools/{pool_id}/statements/{sid}")
+def pool_statement_pdf(request: Request, pool_id: int, sid: int):
+    with db(request) as conn:
+        row = one(conn, "SELECT filename, pdf FROM statement_import WHERE id = %s AND pool_id = %s", (sid, pool_id))
+    safe = "".join(c for c in row["filename"] if c.isalnum() or c in "._- ") or "statement.pdf"
+    return Response(bytes(row["pdf"]), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{safe}"',
+                             "X-Content-Type-Options": "nosniff"})
 
 
 @staff.post("/pools/{pool_id}/valuations/{vid}/delete")

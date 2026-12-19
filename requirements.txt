@@ -6,3 +6,5 @@ psycopg-pool==3.3.4
 cryptography==51.0.1
 jinja2==3.1.6
 python-multipart==0.0.37
+anthropic==2.23.0
+pypdf==7.4.1

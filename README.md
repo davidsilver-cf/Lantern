@@ -42,6 +42,7 @@ Sign in at `/login` with the `ADMIN_TOKEN` value (Render shows it in the service
 - **Dashboard**: gifts this year, open pledges, distributions waiting for approval, recent gifts.
 - **Funds**: the 12 funds and 3 pools seeded to match the Endowment Fund and Investment Pool tags in DS - Lantern; edit restriction, pool and spend policy.
 - **Pools**: enter each period's ending valuation (total value of the pool), income, realized gain/loss, management fee and other fees. Contributions come from gifts in the period, and unrealized gain/loss is the balancing figure. Shares (beginning, new, ending) and NAV per share (beginning, ending) roll forward for unitized pools. Every component is allocated to the pool's funds by shares or ownership %, and on to donors by their share of each fund's gifts. Preview before saving; only the latest valuation can be deleted.
+- **Statement import** (on each pool page): upload a custodian or manager statement PDF and Lantern reads the period end, ending valuation, income, realized gain/loss and fees into the valuation form, and checks the statement's beginning value, contributions, withdrawals and unrealized gain/loss against Lantern's own figures. Nothing saves until you press Save valuation; the saved valuation links to its PDF. With `ANTHROPIC_API_KEY` set, Claude (`claude-opus-5-5`) reads every page, including scans, and the PDF is sent to Anthropic's API. Without it, a text reader matches common labels on PDFs with selectable text. Sample statements are in `tests/fixtures`.
 - **Donors**: add donors (each becomes a Campfire customer once posting is built), giving history.
 - **Gifts**: staff entry of checks, wires and stock, optionally against a pledge; each gift gets a printable receipt.
 - **Pledges**: installment schedule with present value (installments due more than a year out are discounted at a rate fixed when the pledge is made, ASC 958-310).
@@ -74,6 +75,8 @@ Nothing is posted to Campfire yet: records show "Not posted" until posting is bu
 - The web service spins down after 15 minutes without traffic. The next request waits about a minute while it starts. OAuth still works, it's just slow the first time.
 - The free Postgres database expires 30 days after it's created, and Render deletes it 14 days later unless it's upgraded. It has 1 GB and no backups, and a workspace can have only one.
 - When the database goes, the stored Campfire tokens go with it, so you reconnect through `/oauth/connect`. Upgrade the database (change `plan` in `render.yaml`) before keeping any engine data there.
+
+`ANTHROPIC_API_KEY` is optional. Set it in the service's Environment tab to read scanned or unusual statements with Claude.
 
 The Python version comes from `.python-version` (3.13). Render's `PYTHON_VERSION` variable would need a full version such as 3.13.5, so it isn't set.
 
