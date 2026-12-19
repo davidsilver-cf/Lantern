@@ -1,4 +1,4 @@
-{# r: opening_value, contributions, distributions, unrealized, management_fee, other_fees, market_value,
+{# r: opening_value, contributions, distributions, income, realized, unrealized, management_fee, other_fees, market_value,
    gain, units_begin, units_new, total_units, unit_value_open, unit_value_close, period_return #}
 {% macro nav(x) %}{{ "$%.4f"|format(x) if x is not none else "" }}{% endmacro %}
 
@@ -10,12 +10,16 @@
   <tr><td>Contributions</td><td class="num">{{ r.contributions|signed }}</td>
       {% if unitized %}<td>New shares</td><td class="num">{{ r.units_new|units }}</td>{% endif %}</tr>
   {% if r.distributions %}<tr><td>Distributions</td><td class="num">{{ "−" if r.distributions }}{{ r.distributions|money }}</td>{% if unitized %}<td></td><td></td>{% endif %}</tr>{% endif %}
-  <tr><td>Unrealized gain/loss</td><td class="num">{{ r.unrealized|signed }}</td>
+  <tr><td>Income</td><td class="num">{{ r.income|signed }}</td>
       {% if unitized %}<td>Ending shares</td><td class="num">{{ r.total_units|units }}</td>{% endif %}</tr>
-  <tr><td>Management fee</td><td class="num">{{ "−" if r.management_fee }}{{ r.management_fee|money }}</td>
+  <tr><td>Realized gain/loss</td><td class="num">{{ r.realized|signed }}</td>
       {% if unitized %}<td>Beginning NAV/share</td><td class="num">{{ nav(r.unit_value_open) }}</td>{% endif %}</tr>
-  <tr><td>Other fees</td><td class="num">{{ "−" if r.other_fees }}{{ r.other_fees|money }}</td>
+  <tr><td>Unrealized gain/loss</td><td class="num">{{ r.unrealized|signed }}</td>
       {% if unitized %}<td>Ending NAV/share</td><td class="num">{{ nav(r.unit_value_close) }}</td>{% endif %}</tr>
+  <tr><td>Management fee</td><td class="num">{{ "−" if r.management_fee }}{{ r.management_fee|money }}</td>
+      {% if unitized %}<td></td><td></td>{% endif %}</tr>
+  <tr><td>Other fees</td><td class="num">{{ "−" if r.other_fees }}{{ r.other_fees|money }}</td>
+      {% if unitized %}<td></td><td></td>{% endif %}</tr>
   <tr class="total"><td>Ending valuation</td><td class="num">{{ r.market_value|money }}</td>
       {% if unitized %}<td>Net return</td><td class="num">{{ r.period_return|pct if r.period_return is not none else "" }}</td>{% endif %}</tr>
 </table>
@@ -24,10 +28,10 @@
 {% macro funds_table(allocs, unitized, names=none) -%}
 {% set show_dist = allocs|selectattr("distributions")|list|length > 0 %}
 <table>
-<tr><th>Fund</th><th class="num">Beginning</th><th class="num">Contributions</th>{% if show_dist %}<th class="num">Distributions</th>{% endif %}<th class="num">Unrealized G/L</th><th class="num">Mgmt fee</th><th class="num">Other fees</th>
+<tr><th>Fund</th><th class="num">Beginning</th><th class="num">Contributions</th>{% if show_dist %}<th class="num">Distributions</th>{% endif %}<th class="num">Income</th><th class="num">Realized G/L</th><th class="num">Unrealized G/L</th><th class="num">Mgmt fee</th><th class="num">Other fees</th>
 {% if unitized %}<th class="num">Beg. shares</th><th class="num">New shares</th><th class="num">End shares</th>{% endif %}<th class="num">Ownership</th><th class="num">Ending</th></tr>
 {% for a in allocs %}<tr><td>{% if names %}{{ names[a.fund_id] }}{% else %}<a href="/funds/{{ a.fund_id }}">{{ a.fund }}</a>{% endif %}</td><td class="num">{{ a.opening_balance|money }}</td><td class="num">{{ a.contributions|money }}</td>{% if show_dist %}<td class="num">{{ a.distributions|money }}</td>{% endif %}
-<td class="num">{{ a.unrealized|signed }}</td><td class="num">{{ a.management_fee|money }}</td><td class="num">{{ a.other_fees|money }}</td>
+<td class="num">{{ a.income|signed }}</td><td class="num">{{ a.realized|signed }}</td><td class="num">{{ a.unrealized|signed }}</td><td class="num">{{ a.management_fee|money }}</td><td class="num">{{ a.other_fees|money }}</td>
 {% if unitized %}<td class="num">{{ a.units_begin|units }}</td><td class="num">{{ a.units_new|units }}</td><td class="num">{{ a.units|units }}</td>{% endif %}
 <td class="num">{{ a.ownership|pct }}</td><td class="num">{{ a.closing_balance|money }}</td></tr>{% endfor %}
 </table>

@@ -4,10 +4,12 @@ Each period (month or quarter) staff enter, from the custodian or manager statem
 the pool's ending valuation, the management fee and any other fees. The pool rolls
 forward as
 
-    beginning value + contributions - distributions
-      + unrealized gain/loss - management fee - other fees = ending valuation
+    beginning value + contributions - distributions + investment income
+      + realized gain/loss + unrealized gain/loss - management fee - other fees
+      = ending valuation
 
-so unrealized gain/loss is what's left once the cash flows and fees are known.
+Staff enter income (dividends and interest) and realized gain/loss from the
+statement; unrealized gain/loss is what's left once everything else is known.
 Each component is allocated to the funds invested in the pool by their ownership:
 
 - Unitized pool: contributions buy new shares at the beginning NAV per share
@@ -53,6 +55,8 @@ class Allocation:
     opening_balance: Decimal
     contributions: Decimal
     distributions: Decimal
+    income: Decimal
+    realized: Decimal
     unrealized: Decimal
     management_fee: Decimal
     other_fees: Decimal
@@ -70,6 +74,8 @@ class Result:
     opening_value: Decimal
     contributions: Decimal
     distributions: Decimal
+    income: Decimal
+    realized: Decimal
     unrealized: Decimal
     management_fee: Decimal
     other_fees: Decimal
@@ -86,7 +92,7 @@ class Result:
 
     @property
     def gain(self) -> Decimal:
-        return self.unrealized - self.management_fee - self.other_fees
+        return self.income + self.realized + self.unrealized - self.management_fee - self.other_fees
 
     @property
     def period_return(self) -> Decimal | None:
@@ -112,6 +118,8 @@ def allocate(
     unitized: bool,
     management_fee: Decimal = ZERO,
     other_fees: Decimal = ZERO,
+    realized: Decimal = ZERO,
+    income: Decimal = ZERO,
 ) -> Result:
     if market_value < 0:
         raise ValueError("The ending valuation can't be negative")
@@ -122,7 +130,7 @@ def allocate(
     contributions = sum((flows.get(f, Flow()).contributions for f in fund_ids), ZERO)
     distributions = sum((flows.get(f, Flow()).distributions for f in fund_ids), ZERO)
     fees = management_fee + other_fees
-    unrealized = market_value - opening_value - (contributions - distributions) + fees
+    unrealized = market_value - opening_value - (contributions - distributions) + fees - realized - income
 
     nav_open = nav_close = units_begin_total = units_new_total = total_units = None
     weights: dict[int, Decimal] = {}
@@ -151,7 +159,7 @@ def allocate(
             weights[f] = w
     total_weight = sum(weights.values(), ZERO)
     if total_weight <= 0:
-        if market_value > 0 or fees > 0:
+        if market_value > 0 or fees > 0 or realized or income:
             raise ValueError("No fund holds anything in this pool yet, so there is nothing to allocate to")
         total_weight = Decimal(1)
     if unitized and total_units:
@@ -161,6 +169,8 @@ def allocate(
     closing = _spread(market_value, weights, total_weight, biggest)
     mgmt = _spread(management_fee, weights, total_weight, biggest)
     other = _spread(other_fees, weights, total_weight, biggest)
+    real = _spread(realized, weights, total_weight, biggest)
+    inc = _spread(income, weights, total_weight, biggest)
 
     allocations = []
     for f in fund_ids:
@@ -172,7 +182,9 @@ def allocate(
             opening_balance=o.balance,
             contributions=fl.contributions,
             distributions=fl.distributions,
-            unrealized=gain + mgmt[f] + other[f],
+            income=inc[f],
+            realized=real[f],
+            unrealized=gain + mgmt[f] + other[f] - real[f] - inc[f],
             management_fee=mgmt[f],
             other_fees=other[f],
             units_begin=units_begin.get(f, ZERO),
@@ -187,6 +199,8 @@ def allocate(
         opening_value=opening_value,
         contributions=contributions,
         distributions=distributions,
+        income=income,
+        realized=realized,
         unrealized=unrealized,
         management_fee=management_fee,
         other_fees=other_fees,
