@@ -24,6 +24,9 @@ services:
         sync: false
       - key: CAMPFIRE_CLIENT_SECRET
         sync: false
+      # The app's signing secret (whsec_...). Signs people in on Lantern's page inside Campfire.
+      - key: CAMPFIRE_SIGNING_SECRET
+        sync: false
       # Protects /oauth/connect and /oauth/status. Read it in the Render dashboard.
       - key: ADMIN_TOKEN
         generateValue: true

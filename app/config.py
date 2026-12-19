@@ -24,6 +24,9 @@ class Settings:
     admin_token: str
     token_key: str
     scopes: str
+    # Campfire's app signing secrets (whsec_...), current first, then the previous
+    # one during a rotation. They verify the cf_ctx token on in-Campfire pages.
+    signing_secrets: tuple[str, ...] = ()
 
     @property
     def campfire_configured(self) -> bool:
@@ -57,4 +60,10 @@ def load_settings() -> Settings:
         admin_token=_require("ADMIN_TOKEN"),
         token_key=_require("TOKEN_ENCRYPTION_KEY"),
         scopes=os.environ.get("CAMPFIRE_SCOPES", "").strip() or DEFAULT_SCOPES,
+        signing_secrets=tuple(
+            v for v in (
+                os.environ.get("CAMPFIRE_SIGNING_SECRET", "").strip(),
+                os.environ.get("CAMPFIRE_SIGNING_SECRET_PREVIOUS", "").strip(),
+            ) if v
+        ),
     )

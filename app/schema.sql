@@ -264,3 +264,9 @@ CREATE TABLE IF NOT EXISTS pool_account (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (pool_id, role)
 );
+
+-- Campfire context tokens (cf_ctx) already used to sign in, so none is used twice.
+CREATE TABLE IF NOT EXISTS cf_ctx_seen (
+    jti        TEXT PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL
+);

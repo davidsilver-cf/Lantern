@@ -7,6 +7,9 @@ Routes
   GET /oauth/status     Admin only: connected workspaces, no secrets
   GET /campfire/whoami  Admin only: calls Campfire with the stored token, to prove it works
 
+Any page opened with ?cf_ctx=<token> (Campfire's navigation page and Manage link)
+signs the person in from Campfire's context token: see app/cfctx.py.
+
 Staff screens (sign in at /login with the ADMIN_TOKEN) are in app/staff.py.
 """
 
@@ -16,14 +19,16 @@ import hmac
 from html import escape
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
+from fastapi.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg_pool import ConnectionPool
 
-from . import oauth, seed, staff
+from . import cfctx, oauth, seed, staff
 from .campfire import CampfireClient
 from .config import WHOAMI_PATH, load_settings
 from .crypto import TokenCipher
@@ -52,6 +57,42 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Lantern", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 app.include_router(staff.router)
+
+
+def _check_context(request: Request, token: str) -> dict:
+    settings = request.app.state.settings
+    claims = cfctx.decode(token, settings.signing_secrets, settings.client_id)
+    with request.app.state.pool.connection() as conn:
+        cfctx.accept(conn, claims)
+    return claims
+
+
+@app.middleware("http")
+async def campfire_context_signin(request: Request, call_next):
+    token = request.query_params.get("cf_ctx")
+    if request.method != "GET" or not token:
+        return await call_next(request)
+    try:
+        await run_in_threadpool(_check_context, request, token)
+    except cfctx.InvalidContext as exc:
+        return HTMLResponse(
+            "<!doctype html><title>Lantern</title><body style='font-family:sans-serif;padding:2rem'>"
+            "<h1>Couldn't sign you in from Campfire</h1>"
+            f"<p>{escape(str(exc))}. Reload the page in Campfire to get a fresh link.</p></body>",
+            status_code=401,
+        )
+    # Drop the token from the address and sign in with a cookie that works
+    # inside Campfire's frame (third-party context).
+    rest = [(k, v) for k, v in request.query_params.multi_items() if k != "cf_ctx"]
+    url = request.url.path + ("?" + urlencode(rest) if rest else "")
+    resp = RedirectResponse(url, status_code=303)
+    # Written by hand: Starlette's partitioned=True needs Python 3.14.
+    resp.headers.append(
+        "set-cookie",
+        f"{staff.COOKIE}={staff.session_value(request.app.state.settings.admin_token)}; "
+        "Max-Age=43200; Path=/; HttpOnly; Secure; SameSite=None; Partitioned",
+    )
+    return resp
 
 
 @app.get("/favicon.ico", include_in_schema=False)
