@@ -177,3 +177,17 @@ ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS realized_gl NUMERIC(16,2) NO
 ALTER TABLE pool_allocation ADD COLUMN IF NOT EXISTS realized_gl NUMERIC(16,2) NOT NULL DEFAULT 0;
 ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS income NUMERIC(16,2) NOT NULL DEFAULT 0;
 ALTER TABLE pool_allocation ADD COLUMN IF NOT EXISTS income NUMERIC(16,2) NOT NULL DEFAULT 0;
+
+-- Statement PDFs imported to prefill a valuation. Kept so each valuation links to its source.
+CREATE TABLE IF NOT EXISTS statement_import (
+    id            BIGSERIAL PRIMARY KEY,
+    pool_id       INTEGER NOT NULL REFERENCES pool(id),
+    filename      TEXT NOT NULL,
+    sha256        TEXT NOT NULL,
+    size_bytes    INTEGER NOT NULL,
+    reader        TEXT NOT NULL,          -- claude or text
+    extracted     JSONB NOT NULL,
+    pdf           BYTEA NOT NULL,
+    uploaded_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS statement_id BIGINT REFERENCES statement_import(id);

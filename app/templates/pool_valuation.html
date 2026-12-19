@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_pool.html" import summary, funds_table %}
 {% block title %}{{ pool.name }} · {{ val.period_end }}{% endblock %}
 {% block body %}
-<div class="head"><div><h1>{{ pool.name }} · {{ val.period_end }}</h1><div class="sub">{{ VALUATION_FREQ[val.frequency] }} valuation{% if prior %} for the period after {{ prior.period_end }}{% endif %}{% if val.notes %} · {{ val.notes }}{% endif %}</div></div>
+<div class="head"><div><h1>{{ pool.name }} · {{ val.period_end }}</h1><div class="sub">{{ VALUATION_FREQ[val.frequency] }} valuation{% if prior %} for the period after {{ prior.period_end }}{% endif %}{% if val.notes %} · {{ val.notes }}{% endif %}{% if val.statement_id %} · <a href="/pools/{{ pool.id }}/statements/{{ val.statement_id }}" target="_blank">Source statement</a>{% endif %}</div></div>
   <div class="actions"><a class="btn ghost" href="/pools/{{ pool.id }}">Back to pool</a>{% if is_latest %}<form method="post" action="/pools/{{ pool.id }}/valuations/{{ val.id }}/delete"><button class="btn ghost">Delete valuation</button></form>{% endif %}</div></div>
 <div class="panel"><h2>Valuation summary</h2>{{ summary(summary_, pool.unitized) }}</div>
 <div class="panel"><h2>Allocated to funds</h2><div class="wide">{{ funds_table(allocs, pool.unitized) }}</div></div>

@@ -9,6 +9,28 @@
   <div class="stat"><div class="label">Funds</div><div class="value">{{ holdings|length }}</div><div class="note">holding a share</div></div>
 </div>{% endif %}
 
+<div class="panel"><h2>Import a statement</h2>
+<p class="muted">Upload the custodian or manager statement PDF. Lantern reads the period and the valuation fields into the form below for you to check. Nothing is saved until you press Save valuation.</p>
+{% if import_error %}<p class="error">{{ import_error }}</p>{% endif %}
+<form method="post" action="/pools/{{ pool.id }}/statements" enctype="multipart/form-data" class="row" style="align-items:end">
+  <label>Statement PDF<input type="file" name="statement" accept="application/pdf,.pdf" required></label>
+  <div class="actions"><button class="btn ghost">Read statement</button></div>
+</form>
+<p class="hint muted" style="margin-top:8px">{% if claude_reader %}Reader: Claude reads every page, including scanned statements. The PDF is sent to Anthropic's API.{% else %}Reader: text only. Works on PDFs with selectable text and common labels. Add ANTHROPIC_API_KEY in Render to read scanned or unusual statements.{% endif %}</p>
+</div>
+
+{% if imported %}{% set ex = imported.ex %}
+<div class="panel"><h2>Read from {{ imported.filename }} <a class="btn ghost" style="float:right" href="/pools/{{ pool.id }}/statements/{{ imported.id }}" target="_blank">Open PDF</a></h2>
+<p class="muted">{% if ex.custodian %}{{ ex.custodian }} · {% endif %}{% if ex.account_name %}{{ ex.account_name }} · {% endif %}{% if ex.period_start %}{{ ex.period_start }} to {% endif %}{{ ex.values.period_end or "period not found" }} · read by {{ "Claude" if ex.source == "claude" else "text matching" }}</p>
+<div class="grid cols-2">
+<table><tr><th>Statement field</th><th class="num">Read</th><th>Goes to</th></tr>
+{% for key, label in STATEMENT_LABELS.items() %}{% set v = ex.values.get(key) %}<tr><td>{{ label }}</td><td class="num" style="white-space:nowrap">{% if v is none %}<span class="badge warn">Not found</span>{% elif key == "period_end" %}{{ v }}{% elif key in ("realized_gl", "unrealized_gl", "income") %}{{ v|signed }}{% else %}{{ v|money }}{% endif %}</td><td class="muted">{{ STATEMENT_TARGET.get(key, "Check only") }}</td></tr>{% endfor %}
+</table>
+<div>{% if imported.checks %}<table><tr><th>Check</th><th class="num">Statement</th><th class="num">Lantern</th><th></th></tr>
+{% for c in imported.checks %}<tr><td>{{ c.label }}<div class="hint muted">{{ c.note }}</div></td><td class="num">{{ c.statement|money }}</td><td class="num">{{ c.lantern|money if c.lantern is not none else "—" }}</td><td>{% if c.ok %}<span class="badge ok">Matches</span>{% else %}<span class="badge warn">Differs</span>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+{% if ex.notes %}<ul class="muted">{% for n in ex.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}</div>
+</div></div>{% endif %}
+
 <div class="grid cols-2">
 <div class="panel"><h2>Enter a valuation</h2>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
@@ -26,6 +48,7 @@
     <label>Management fee ($)<input name="management_fee" value="{{ form.management_fee or '' }}" inputmode="decimal" placeholder="0.00"></label>
     <label>Other fees ($) <span class="hint">Custody, audit, admin</span><input name="other_fees" value="{{ form.other_fees or '' }}" inputmode="decimal" placeholder="0.00"></label>
   </div>
+  <input type="hidden" name="statement_id" value="{{ form.statement_id or '' }}">
   <label>Notes<input name="notes" value="{{ form.notes or '' }}" placeholder="For example, Q4 custodian statement"></label>
   <div class="actions"><button class="btn ghost" name="action" value="preview">Preview allocation</button>{% if preview %}<button class="btn" name="action" value="save">Save valuation</button>{% endif %}</div>
 </form></div>
@@ -49,6 +72,6 @@
 <div class="panel"><h2>Valuation history</h2>
 {% if history %}<table><tr><th>Period end</th><th>Frequency</th><th class="num">Beginning</th><th class="num">Contributions</th><th class="num">Income</th><th class="num">Realized G/L</th><th class="num">Unrealized G/L</th><th class="num">Fees</th><th class="num">Ending</th>{% if pool.unitized %}<th class="num">NAV/share</th>{% endif %}<th>Campfire</th></tr>
 {% for v in history %}<tr><td><a href="/pools/{{ pool.id }}/valuations/{{ v.id }}">{{ v.period_end }}</a></td><td>{{ VALUATION_FREQ[v.frequency] }}</td><td class="num">{{ v.opening_value|money }}</td><td class="num">{{ v.net_flows|signed }}</td><td class="num">{{ v.income|signed }}</td><td class="num">{{ v.realized_gl|signed }}</td><td class="num">{{ v.unrealized_gl|signed }}</td><td class="num">{{ (v.management_fee + v.other_fees)|money }}</td><td class="num">{{ v.market_value|money }}</td>{% if pool.unitized %}<td class="num">{{ "$%.4f"|format(v.unit_value or 0) }}</td>{% endif %}
-<td>{% if v.campfire_je_id %}<span class="badge ok">Posted</span>{% else %}<span class="badge">Not posted</span>{% endif %}</td></tr>{% endfor %}</table>
+<td>{% if v.statement_id %}<a href="/pools/{{ pool.id }}/statements/{{ v.statement_id }}" target="_blank">Statement</a> {% endif %}{% if v.campfire_je_id %}<span class="badge ok">Posted</span>{% else %}<span class="badge">Not posted</span>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No valuations yet.</p>{% endif %}</div>
 {% endblock %}
