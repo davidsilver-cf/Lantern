@@ -5,11 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Lantern{% endblock %} · Lantern</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
 </head>
 <body>
 <div class="shell">
   <nav class="side">
-    <div class="brand">Lantern<span>.</span></div>
+    <div class="brand"><img src="/static/img/logo-96.png" alt="" width="34" height="34"><span class="word">Lantern<span>.</span></span></div>
     <a href="/" class="{{ 'on' if nav == 'home' }}">Dashboard</a>
     <a href="/funds" class="{{ 'on' if nav == 'funds' }}">Funds</a>
     <a href="/pools" class="{{ 'on' if nav == 'pools' }}">Pools</a>
