@@ -41,6 +41,7 @@ Sign in at `/login` with the `ADMIN_TOKEN` value (Render shows it in the service
 
 - **Dashboard**: gifts this year, open pledges, distributions waiting for approval, recent gifts.
 - **Funds**: the 12 funds and 3 pools seeded to match the Endowment Fund and Investment Pool tags in DS - Lantern; edit restriction, pool and spend policy.
+- **Pools**: enter a monthly or quarterly market value per pool; the change in value is allocated to the pool's funds by units (unitized pools) or ownership share, and on to donors by their share of each fund's gifts. Preview before saving; only the latest valuation can be deleted.
 - **Donors**: add donors (each becomes a Campfire customer once posting is built), giving history.
 - **Gifts**: staff entry of checks, wires and stock, optionally against a pledge; each gift gets a printable receipt.
 - **Pledges**: installment schedule with present value (installments due more than a year out are discounted at a rate fixed when the pledge is made, ASC 958-310).

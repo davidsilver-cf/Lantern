@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from . import pledges as pledge_math
+from . import pools as pool_math
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -35,6 +36,7 @@ SPEND_BASES = {
 METHODS = {"check": "Check", "wire": "Wire", "stock": "Stock", "cash": "Cash"}
 FREQUENCIES = {"annual": "Annual", "quarterly": "Quarterly", "monthly": "Monthly"}
 DONOR_KINDS = {"individual": "Individual", "household": "Household", "organization": "Organization"}
+VALUATION_FREQ = {"monthly": "Monthly", "quarterly": "Quarterly"}
 DIST_STATUS = {"draft": "Draft", "submitted": "Waiting for approval", "approved": "Approved", "rejected": "Rejected"}
 
 
@@ -48,11 +50,24 @@ def pct(value) -> str:
     return f"{Decimal(value) * 100:.2f}%"
 
 
+def signed_money(value) -> str:
+    if value is None:
+        return ""
+    v = Decimal(value)
+    return ("+" if v > 0 else "−" if v < 0 else "") + f"${abs(v):,.2f}"
+
+
+def units_fmt(value) -> str:
+    return "" if value is None else f"{Decimal(value):,.4f}"
+
+
 TEMPLATES.env.filters["money"] = money
 TEMPLATES.env.filters["pct"] = pct
+TEMPLATES.env.filters["signed"] = signed_money
+TEMPLATES.env.filters["units"] = units_fmt
 TEMPLATES.env.globals.update(
     RESTRICTIONS=RESTRICTIONS, SPEND_BASES=SPEND_BASES, METHODS=METHODS,
-    FREQUENCIES=FREQUENCIES, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
+    FREQUENCIES=FREQUENCIES, VALUATION_FREQ=VALUATION_FREQ, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
 )
 
 
@@ -208,8 +223,13 @@ def fund_detail(request: Request, fund_id: int):
             SELECT p.*, d.name AS donor FROM pledge p JOIN donor d ON d.id = p.donor_id
             WHERE p.fund_id = %s AND p.status = 'active' ORDER BY p.pledge_date DESC
         """, (fund_id,))
+        value = rows(conn, """
+            SELECT a.closing_balance, a.ownership, a.units, v.period_end FROM pool_allocation a
+            JOIN pool_valuation v ON v.id = a.valuation_id
+            WHERE a.fund_id = %s ORDER BY v.period_end DESC LIMIT 1
+        """, (fund_id,))
     return render(request, "fund_detail.html", nav="funds", fund=fund, gifts=gifts,
-                  dists=dists, pledges=open_pledges)
+                  dists=dists, pledges=open_pledges, value=value[0] if value else None)
 
 
 @staff.get("/funds/{fund_id}/edit", response_class=HTMLResponse)
@@ -537,6 +557,163 @@ def distribution_submit(request: Request, dist_id: int):
             WHERE id = %s AND status = 'draft'
         """, (dist_id,))
     return RedirectResponse("/distributions", status_code=303)
+
+
+# ---------- pools ----------
+
+def latest_valuation(conn, pool_id: int, before: date | None = None) -> dict | None:
+    found = rows(conn, """
+        SELECT * FROM pool_valuation WHERE pool_id = %s AND (%s::date IS NULL OR period_end < %s::date)
+        ORDER BY period_end DESC LIMIT 1
+    """, (pool_id, before, before))
+    return found[0] if found else None
+
+
+def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal):
+    prior = latest_valuation(conn, pool["id"], before=period_end)
+    after = rows(conn, "SELECT 1 FROM pool_valuation WHERE pool_id = %s AND period_end >= %s",
+                 (pool["id"], period_end))
+    if after:
+        raise ValueError("This pool already has a valuation on or after that date. Delete the later one first.")
+    opening = {}
+    if prior:
+        for a in rows(conn, "SELECT fund_id, closing_balance, units FROM pool_allocation WHERE valuation_id = %s",
+                      (prior["id"],)):
+            opening[a["fund_id"]] = pool_math.Holding(a["closing_balance"], a["units"])
+    start = prior["period_end"] if prior else None
+    flows = {}
+    for r in rows(conn, """
+        SELECT f.id AS fund_id,
+          coalesce((SELECT sum(amount) FROM gift g WHERE g.fund_id = f.id
+                    AND (%s::date IS NULL OR g.gift_date > %s::date) AND g.gift_date <= %s), 0) AS contributions,
+          coalesce((SELECT sum(amount) FROM distribution x WHERE x.fund_id = f.id AND x.status = 'approved'
+                    AND (%s::date IS NULL OR x.created_at::date > %s::date) AND x.created_at::date <= %s), 0) AS distributions
+        FROM fund f WHERE f.pool_id = %s
+    """, (start, start, period_end, start, start, period_end, pool["id"])):
+        if r["contributions"] or r["distributions"]:
+            flows[r["fund_id"]] = pool_math.Flow(r["contributions"], r["distributions"])
+    result = pool_math.allocate(opening, flows, market_value, pool["unitized"])
+    return result, prior
+
+
+def fund_names(conn) -> dict[int, str]:
+    return {r["id"]: f'{r["number"]} {r["name"]}' for r in rows(conn, "SELECT id, number, name FROM fund")}
+
+
+@staff.get("/pools", response_class=HTMLResponse)
+def pools(request: Request):
+    with db(request) as conn:
+        items = rows(conn, """
+            SELECT p.*, v.period_end, v.market_value, v.unit_value, v.gain, v.opening_value, v.net_flows,
+                   (SELECT count(*) FROM fund f WHERE f.pool_id = p.id) AS funds,
+                   (SELECT count(*) FROM pool_valuation x WHERE x.pool_id = p.id) AS valuations
+            FROM pool p
+            LEFT JOIN LATERAL (SELECT * FROM pool_valuation v WHERE v.pool_id = p.id
+                               ORDER BY period_end DESC LIMIT 1) v ON TRUE
+            ORDER BY p.name
+        """)
+    total = sum((i["market_value"] or Decimal(0) for i in items), Decimal(0))
+    return render(request, "pools.html", nav="pools", pools=items, total=total)
+
+
+def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, error=None, status_code=200):
+    pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+    history = rows(conn, "SELECT * FROM pool_valuation WHERE pool_id = %s ORDER BY period_end DESC", (pool_id,))
+    latest = history[0] if history else None
+    holdings = []
+    if latest:
+        holdings = rows(conn, """
+            SELECT a.*, f.number || ' ' || f.name AS fund FROM pool_allocation a JOIN fund f ON f.id = a.fund_id
+            WHERE a.valuation_id = %s ORDER BY a.closing_balance DESC
+        """, (latest["id"],))
+    funds_in = rows(conn, "SELECT id, number, name FROM fund WHERE pool_id = %s ORDER BY number", (pool_id,))
+    return render(request, "pool_detail.html", status_code=status_code, nav="pools", pool=pool,
+                  history=history, latest=latest, holdings=holdings, funds_in=funds_in, form=form,
+                  preview=preview, error=error, names=fund_names(conn))
+
+
+@staff.get("/pools/{pool_id}", response_class=HTMLResponse)
+def pool_detail(request: Request, pool_id: int):
+    with db(request) as conn:
+        return pool_page(request, conn, pool_id, form={"frequency": "quarterly"})
+
+
+@staff.post("/pools/{pool_id}/valuations")
+def pool_valuation_new(
+    request: Request, pool_id: int, period_end: str = Form(...), frequency: str = Form(...),
+    market_value: str = Form(...), notes: str = Form(""), action: str = Form("preview"),
+):
+    form = {"period_end": period_end, "frequency": frequency, "market_value": market_value, "notes": notes}
+    with db(request) as conn:
+        pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+        try:
+            if frequency not in VALUATION_FREQ:
+                raise ValueError("Pick monthly or quarterly")
+            end = parse_date(period_end, "Period end")
+            try:
+                mv = Decimal(market_value.replace(",", "").replace("$", "").strip()).quantize(Decimal("0.01"))
+            except InvalidOperation:
+                raise ValueError("Market value must be a number") from None
+            result, prior = compute_valuation(conn, pool, end, mv)
+        except ValueError as exc:
+            return pool_page(request, conn, pool_id, form, error=str(exc), status_code=400)
+        if action != "save":
+            return pool_page(request, conn, pool_id, form, preview={"result": result, "prior": prior})
+        vid = conn.execute("""
+            INSERT INTO pool_valuation (pool_id, period_end, frequency, market_value, opening_value, net_flows,
+                                        gain, unit_value, total_units, notes)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+        """, (pool_id, end, frequency, mv, result.opening_value, result.net_flows, result.gain,
+              result.unit_value_close, result.total_units, notes.strip() or None)).fetchone()[0]
+        for a in result.allocations:
+            conn.execute("""
+                INSERT INTO pool_allocation (valuation_id, fund_id, opening_balance, contributions, distributions,
+                                             units, ownership, gain, closing_balance)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (vid, a.fund_id, a.opening_balance, a.contributions, a.distributions, a.units,
+                  a.ownership, a.gain, a.closing_balance))
+    return RedirectResponse(f"/pools/{pool_id}/valuations/{vid}", status_code=303)
+
+
+@staff.get("/pools/{pool_id}/valuations/{vid}", response_class=HTMLResponse)
+def pool_valuation_detail(request: Request, pool_id: int, vid: int):
+    with db(request) as conn:
+        pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+        val = one(conn, "SELECT * FROM pool_valuation WHERE id = %s AND pool_id = %s", (vid, pool_id))
+        prior = latest_valuation(conn, pool_id, before=val["period_end"])
+        is_latest = latest_valuation(conn, pool_id)["id"] == vid
+        allocs = rows(conn, """
+            SELECT a.*, f.number || ' ' || f.name AS fund FROM pool_allocation a JOIN fund f ON f.id = a.fund_id
+            WHERE a.valuation_id = %s ORDER BY f.number
+        """, (vid,))
+        gifts = rows(conn, """
+            SELECT g.fund_id, g.donor_id, d.name AS donor, sum(g.amount) AS given
+            FROM gift g JOIN donor d ON d.id = g.donor_id
+            WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
+            GROUP BY g.fund_id, g.donor_id, d.name
+        """, (val["period_end"], [a["fund_id"] for a in allocs]))
+    donor_rows = []
+    for a in allocs:
+        by_donor = {g["donor_id"]: g["given"] for g in gifts if g["fund_id"] == a["fund_id"]}
+        names = {g["donor_id"]: g["donor"] for g in gifts if g["fund_id"] == a["fund_id"]}
+        shares = pool_math.donor_shares(a["closing_balance"], a["gain"], by_donor)
+        for d, (share, gain, value) in sorted(shares.items(), key=lambda kv: -kv[1][2]):
+            donor_rows.append({"fund": a["fund"], "donor_id": d, "donor": names[d], "share": share,
+                               "gain": gain, "value": value})
+    base = val["opening_value"] + val["net_flows"]
+    ret = (val["gain"] / base) if base > 0 else None
+    return render(request, "pool_valuation.html", nav="pools", pool=pool, val=val, prior=prior,
+                  allocs=allocs, donor_rows=donor_rows, is_latest=is_latest, period_return=ret)
+
+
+@staff.post("/pools/{pool_id}/valuations/{vid}/delete")
+def pool_valuation_delete(request: Request, pool_id: int, vid: int):
+    with db(request) as conn:
+        latest = latest_valuation(conn, pool_id)
+        if not latest or latest["id"] != vid:
+            raise HTTPException(status_code=400, detail="Only the latest valuation can be deleted")
+        conn.execute("DELETE FROM pool_valuation WHERE id = %s", (vid,))
+    return RedirectResponse(f"/pools/{pool_id}", status_code=303)
 
 
 # ---------- Campfire connection ----------

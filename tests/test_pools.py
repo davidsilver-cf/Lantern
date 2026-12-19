@@ -1,0 +1,55 @@
+from decimal import Decimal as D
+
+import pytest
+
+from app.pools import Flow, Holding, allocate, donor_shares
+
+
+def test_first_unitized_valuation_buys_units_at_ten():
+    r = allocate({}, {1: Flow(D("60000")), 2: Flow(D("40000"))}, D("105000"), unitized=True)
+    a1, a2 = r.allocations
+    assert a1.units == D("6000") and a2.units == D("4000")
+    assert r.unit_value_close == D("10.5")
+    assert (a1.closing_balance, a2.closing_balance) == (D("63000.00"), D("42000.00"))
+    assert (a1.gain, a2.gain) == (D("3000.00"), D("2000.00"))
+    assert r.gain == D("5000")
+
+
+def test_new_money_buys_units_at_opening_value():
+    opening = {1: Holding(D("63000"), D("6000")), 2: Holding(D("42000"), D("4000"))}
+    r = allocate(opening, {2: Flow(D("21000"))}, D("120000"), unitized=True)
+    a1, a2 = r.allocations
+    assert a2.units == D("6000")          # 4000 + 21000 / 10.50
+    assert a1.ownership == D("0.5")
+    assert a1.closing_balance + a2.closing_balance == D("120000")
+
+
+def test_ownership_pool_uses_balance_plus_flows():
+    opening = {1: Holding(D("75000")), 2: Holding(D("25000"))}
+    r = allocate(opening, {2: Flow(D("0"), D("5000"))}, D("99000"), unitized=False)
+    a1, a2 = r.allocations
+    assert a1.ownership == D("75000") / D("95000")
+    assert a1.closing_balance + a2.closing_balance == D("99000")
+    assert a2.distributions == D("5000")
+
+
+def test_rounding_remainder_keeps_total_exact():
+    r = allocate({}, {1: Flow(D("1")), 2: Flow(D("1")), 3: Flow(D("1"))}, D("100.00"), unitized=False)
+    assert sum(a.closing_balance for a in r.allocations) == D("100.00")
+
+
+def test_nothing_to_allocate_to():
+    with pytest.raises(ValueError):
+        allocate({}, {}, D("5000"), unitized=True)
+
+
+def test_overdrawn_fund_is_rejected():
+    with pytest.raises(ValueError):
+        allocate({1: Holding(D("100"), D("10"))}, {1: Flow(D("0"), D("500"))}, D("0"), unitized=True)
+
+
+def test_donor_shares_follow_gifts_and_add_up():
+    s = donor_shares(D("1000.00"), D("100.00"), {7: D("1"), 8: D("2")})
+    assert s[8][0] == D(2) / D(3)
+    assert sum(v[2] for v in s.values()) == D("1000.00")
+    assert sum(v[1] for v in s.values()) == D("100.00")

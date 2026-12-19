@@ -112,3 +112,35 @@ CREATE TABLE IF NOT EXISTS distribution (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     submitted_at     TIMESTAMPTZ
 );
+
+-- Pool valuations (monthly or quarterly) and how each was allocated to funds.
+CREATE TABLE IF NOT EXISTS pool_valuation (
+    id             SERIAL PRIMARY KEY,
+    pool_id        INTEGER NOT NULL REFERENCES pool(id),
+    period_end     DATE NOT NULL,
+    frequency      TEXT NOT NULL,   -- monthly | quarterly
+    market_value   NUMERIC(16,2) NOT NULL CHECK (market_value >= 0),
+    opening_value  NUMERIC(16,2) NOT NULL,
+    net_flows      NUMERIC(16,2) NOT NULL,
+    gain           NUMERIC(16,2) NOT NULL,
+    unit_value     NUMERIC(18,6),
+    total_units    NUMERIC(20,6),
+    notes          TEXT,
+    campfire_je_id BIGINT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (pool_id, period_end)
+);
+
+CREATE TABLE IF NOT EXISTS pool_allocation (
+    id               SERIAL PRIMARY KEY,
+    valuation_id     INTEGER NOT NULL REFERENCES pool_valuation(id) ON DELETE CASCADE,
+    fund_id          INTEGER NOT NULL REFERENCES fund(id),
+    opening_balance  NUMERIC(16,2) NOT NULL,
+    contributions    NUMERIC(16,2) NOT NULL,
+    distributions    NUMERIC(16,2) NOT NULL,
+    units            NUMERIC(20,6) NOT NULL,
+    ownership        NUMERIC(12,10) NOT NULL,
+    gain             NUMERIC(16,2) NOT NULL,
+    closing_balance  NUMERIC(16,2) NOT NULL,
+    UNIQUE (valuation_id, fund_id)
+);
