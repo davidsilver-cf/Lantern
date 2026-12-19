@@ -279,3 +279,21 @@ CREATE TABLE IF NOT EXISTS restriction_tag (
     campfire_tag_id BIGINT,
     tag_name        TEXT
 );
+
+-- Endowment Activity tags in Campfire, one per journal type.
+CREATE TABLE IF NOT EXISTS activity_tag (
+    process         TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    campfire_tag_id BIGINT
+);
+
+-- Journal entries posted to Campfire for a pool valuation: one per type, never twice.
+CREATE TABLE IF NOT EXISTS valuation_journal (
+    valuation_id    INTEGER NOT NULL REFERENCES pool_valuation(id),
+    process         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'posting',  -- posting, posted, failed
+    campfire_je_id  BIGINT,
+    error           TEXT,
+    posted_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (valuation_id, process)
+);

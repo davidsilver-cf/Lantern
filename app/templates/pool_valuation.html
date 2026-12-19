@@ -6,6 +6,22 @@
 <div class="panel"><h2>Valuation summary</h2>{{ summary(summary_, pool.unitized) }}</div>
 <div class="panel"><h2>Allocated to funds</h2><div class="wide">{{ funds_table(allocs, pool.unitized) }}</div></div>
 {% if trail %}<div class="panel"><h2>Average daily balance: audit trail</h2>{{ adb_trail(trail, val.period_start, val.period_end, val.period_days, "/pools/" ~ pool.id ~ "/valuations/" ~ val.id ~ "/adb.csv") }}</div>{% elif not pool.unitized %}<div class="panel"><h2>Average daily balance</h2><p class="muted">This valuation was saved before Lantern shared results by average daily balance, so it has no audit trail.</p></div>{% endif %}
+<div class="panel" id="journals"><div class="head" style="margin:0"><div><h2>Journals for Campfire</h2>
+<div class="sub">One entry per type, with a debit and credit for each fund. Every line is tagged with its fund, pool, activity and restriction. Each entry's Endowment Process field is the type, and its Endowment Execution ID is <b>{{ entries[0].execution_id if entries else "" }}</b>.</div></div>
+{% set unposted = entries|selectattr("status", "none")|list %}
+{% if entries and unposted %}{% if connected %}<form method="post" action="/pools/{{ pool.id }}/valuations/{{ val.id }}/post"><button class="btn">Post {{ unposted|length }} journal{{ "s" if unposted|length != 1 }} to Campfire</button></form>{% else %}<span class="badge">Connect Campfire to post</span>{% endif %}{% endif %}</div>
+{% if posted %}<div class="callout saved">Posted to Campfire.</div>{% endif %}
+{% if post_error %}<p class="error">{{ post_error }}</p>{% endif %}
+{% for e in entries %}
+<details class="je"{% if loop.first %} open{% endif %}><summary><b>{{ e.name }}</b> · {{ e.date }} · {{ e.total|money }}
+{% if e.status == "posted" %}<span class="badge ok">Posted · JE {{ e.campfire_je_id }}</span>{% elif e.status == "posting" %}<span class="badge warn">Sent, no reply: check Campfire before posting again</span>{% else %}<span class="badge">Not posted</span>{% endif %}
+{% if not e.activity_tag %}<span class="badge warn">No {{ e.name }} activity tag in Campfire</span>{% endif %}</summary>
+<table><tr><th>Fund</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
+{% for l in e.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
+<tr class="total"><td colspan="2">Total</td><td class="num">{{ e.total|money }}</td><td class="num">{{ e.total|money }}</td></tr>
+</table></details>
+{% else %}<p class="muted">Nothing to post: every amount in this valuation is zero.</p>{% endfor %}
+</div>
 <div class="panel"><h2>Allocated to donors</h2>
 <p class="muted">{% if pool.unitized %}Each gift bought shares at the beginning NAV per share of the period it came in. A donor owns their shares as a percent of the pool's shares.{% else %}A donor owns a percent of the fund: their value at the last valuation plus their gifts since, as a share of the fund.{% endif %}</p>
 {% if donor_rows %}<table><tr><th>Donor</th><th>Fund</th>{% if pool.unitized %}<th class="num">Shares owned</th>{% endif %}<th class="num">{{ "% of pool shares" if pool.unitized else "% of fund" }}</th><th class="num">Net change</th><th class="num">Value</th></tr>

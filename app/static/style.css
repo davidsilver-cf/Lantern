@@ -217,3 +217,8 @@ form.inline { display: inline; }
   .receipt.statement { page-break-after: always; break-after: page; margin: 0; padding: 0; max-width: none; }
   .receipt.statement:last-of-type { page-break-after: auto; break-after: auto; }
 }
+
+/* Valuation journals */
+details.je { border-top: 1px solid var(--line); padding: 10px 0; }
+details.je summary { cursor: pointer; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+details.je table { margin-top: 8px; }

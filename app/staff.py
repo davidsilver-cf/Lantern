@@ -26,6 +26,7 @@ from . import spending
 from . import statements as stmt
 from . import vendors as vendor_sync
 from . import coa
+from . import journals
 from . import reports
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -1213,7 +1214,11 @@ def pool_valuation_adb_csv(request: Request, pool_id: int, vid: int):
 
 
 @staff.get("/pools/{pool_id}/valuations/{vid}", response_class=HTMLResponse)
-def pool_valuation_detail(request: Request, pool_id: int, vid: int):
+def pool_valuation_page(request: Request, pool_id: int, vid: int, posted: int = 0):
+    return pool_valuation_detail(request, pool_id, vid, posted=bool(posted))
+
+
+def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool = False, post_error: str | None = None):
     with db(request) as conn:
         pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
         val = one(conn, "SELECT * FROM pool_valuation WHERE id = %s AND pool_id = %s", (vid, pool_id))
@@ -1291,8 +1296,37 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int):
         a["unrealized"] = a["unrealized_gl"]
         a["realized"] = a["realized_gl"]
         trail = adb_trail(conn, vid)
+        entries = journals.build_entries(conn, vid)
+        connected = bool(rows(conn, "SELECT 1 FROM campfire_connection WHERE revoked_at IS NULL"))
     return render(request, "pool_valuation.html", nav="pools", pool=pool, val=val, prior=prior, trail=trail,
-                  summary_=summary, allocs=allocs, donor_rows=donor_rows, is_latest=is_latest)
+                  summary_=summary, allocs=allocs, donor_rows=donor_rows, is_latest=is_latest,
+                  entries=entries, connected=connected, post_error=post_error, posted=posted)
+
+
+@staff.post("/pools/{pool_id}/valuations/{vid}/post")
+def pool_valuation_post(request: Request, pool_id: int, vid: int):
+    """Post the valuation's journals to Campfire, one per type. Types already posted are skipped."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    with db(request) as conn:
+        one(conn, "SELECT id FROM pool_valuation WHERE id = %s AND pool_id = %s", (vid, pool_id))
+        found = rows(conn, "SELECT tenant_id FROM campfire_connection WHERE revoked_at IS NULL "
+                           "ORDER BY connected_at DESC LIMIT 1")
+        setting = rows(conn, "SELECT value FROM app_setting WHERE key = 'campfire_entity_id'")
+        if not found:
+            return pool_valuation_detail(request, pool_id, vid, post_error="Connect a Campfire workspace first.")
+        client = campfire_client(found[0]["tenant_id"])
+        try:
+            accounts = coa.fetch_all(client)
+            entries = journals.post(conn, client, vid, accounts, int(setting[0]["value"]))
+        except (journals.JournalError, coa.CoaError, oauth.OAuthError) as exc:
+            return pool_valuation_detail(request, pool_id, vid, post_error=str(exc))
+    failed = [e for e in entries if e.status == "failed"]
+    if failed:
+        return pool_valuation_detail(request, pool_id, vid, post_error="; ".join(
+            f"{e.name}: {e.error}" for e in failed))
+    return RedirectResponse(f"/pools/{pool_id}/valuations/{vid}?posted=1#journals", status_code=303)
 
 
 def _json_value(value):
@@ -1414,6 +1448,8 @@ def pool_valuation_delete(request: Request, pool_id: int, vid: int):
         latest = latest_valuation(conn, pool_id)
         if not latest or latest["id"] != vid:
             raise HTTPException(status_code=400, detail="Only the latest valuation can be deleted")
+        if rows(conn, "SELECT 1 FROM valuation_journal WHERE valuation_id = %s", (vid,)):
+            raise HTTPException(status_code=400, detail="This valuation has journals in Campfire, so it can't be deleted")
         conn.execute("DELETE FROM pool_valuation WHERE id = %s", (vid,))
     return RedirectResponse(f"/pools/{pool_id}", status_code=303)
 
