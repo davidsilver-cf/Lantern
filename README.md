@@ -70,6 +70,20 @@ Nothing is posted to Campfire yet: records show "Not posted" until posting is bu
    (ADMIN_TOKEN is in the service's Environment tab), choose DS - Lantern, approve.
 6. Check `/oauth/status` and `/campfire/whoami?tenant_id=46933` with the admin token.
 
+### Lantern inside Campfire
+
+The app registration can also add Lantern to Campfire's sidebar and a Manage link:
+
+- Navigation URL template: `https://lantern-xxxx.onrender.com/` (opens in a frame inside Campfire)
+- Manage URL: `https://lantern-xxxx.onrender.com/settings` (opens in a new tab)
+- Connect URL: `https://lantern-xxxx.onrender.com/oauth/connect`
+
+Campfire adds `?cf_ctx=<token>` to the navigation and Manage pages. Set the app's signing
+secret (starts `whsec_`) as `CAMPFIRE_SIGNING_SECRET` in Render, and Lantern signs the person
+in from that token (see `app/cfctx.py`): anyone signed in to a workspace that is connected to
+Lantern gets staff access, with a cookie that works inside Campfire's frame. During a secret
+rotation, put the old one in `CAMPFIRE_SIGNING_SECRET_PREVIOUS`.
+
 ### Free tier
 
 `render.yaml` uses Render's free plans for both the web service and the database. What that means here:
