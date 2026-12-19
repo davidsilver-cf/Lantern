@@ -342,6 +342,10 @@ class FundPeriod:
     closing: Decimal
     gain: Decimal
     gifts: dict[int, Decimal]
+    # For average-daily-balance pools: each donor's gifts in the period by date, and the period's days.
+    dated: dict[int, list[tuple[date, Decimal]]] | None = None
+    start: date | None = None
+    end: date | None = None
 
 
 def fund_ownership(periods: list[FundPeriod]) -> dict[int, tuple[Decimal, Decimal, Decimal]]:
@@ -349,8 +353,10 @@ def fund_ownership(periods: list[FundPeriod]) -> dict[int, tuple[Decimal, Decima
 
     Each period a donor's stake is their value at the last valuation plus their gifts
     in the period; distributions reduce every stake in proportion. The fund's ending
-    value and net change are split by those stakes. Returns donor_id -> (ownership,
-    net change, value) for the last period.
+    value and net change are split by those stakes. When a period carries dated gifts
+    and its dates (average-daily-balance pools), the net change is split by each
+    donor's average daily balance instead, so a gift counts from the day it arrived.
+    Returns donor_id -> (ownership, net change, value) for the last period.
     """
     series = ownership_series(periods)
     return series[-1] if series else {}
@@ -367,7 +373,30 @@ def ownership_series(periods: list[FundPeriod]) -> list[dict[int, tuple[Decimal,
             scale = (before - p.distributions) / before
             stakes = {d: s * scale for d, s in stakes.items()}
         stakes = {d: s for d, s in stakes.items() if s > 0}
-        result = donor_shares(p.closing, p.gain, stakes)
+        if p.dated is not None and p.start and p.end and stakes:
+            result = _donor_adb_split(p, values, stakes)
+        else:
+            result = donor_shares(p.closing, p.gain, stakes)
         values = {d: v[2] for d, v in result.items()}
         out.append(result)
     return out
+
+
+def _donor_adb_split(p: FundPeriod, values: dict[int, Decimal], stakes: dict[int, Decimal]):
+    """Split one period's net change among donors by average daily balance."""
+    before = p.opening + p.contributions
+    scale = (before - p.distributions) / before if before > 0 and p.distributions else Decimal(1)
+    adb = {}
+    for d in stakes:
+        flows = [DatedFlow(on, amt * scale, "gift") for on, amt in (p.dated or {}).get(d, [])]
+        adb[d] = average_daily_balance(values.get(d, ZERO) * scale, flows, p.start, p.end).adb
+    total = sum(adb.values(), ZERO)
+    if total <= 0:
+        return donor_shares(p.closing, p.gain, stakes)
+    donors = sorted(stakes)
+    biggest = max(donors, key=lambda d: (adb[d], -d))
+    gains = {d: _cents(p.gain * adb[d] / total) for d in donors}
+    gains[biggest] += p.gain - sum(gains.values(), ZERO)
+    vals = {d: _cents(stakes[d] + gains[d]) for d in donors}
+    vals[biggest] += p.closing - sum(vals.values(), ZERO)
+    return {d: (vals[d] / p.closing if p.closing else ZERO, gains[d], vals[d]) for d in donors}

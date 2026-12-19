@@ -805,24 +805,33 @@ def pledge_detail(request: Request, pledge_id: int):
 def distributions(request: Request):
     with db(request) as conn:
         items = rows(conn, """
-            SELECT x.*, f.number || ' ' || f.name AS fund
+            SELECT x.*, f.number || ' ' || f.name AS fund,
+                   coalesce((SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM distribution_pool dp
+                             JOIN pool p ON p.id = dp.pool_id WHERE dp.distribution_id = x.id), '') AS pools
             FROM distribution x JOIN fund f ON f.id = x.fund_id ORDER BY x.created_at DESC
         """)
     return render(request, "distributions.html", nav="distributions", items=items)
 
 
+def distribution_form_lists(conn) -> dict:
+    mixes = {f: [{"pool": p["pool"], "pct": format(p["pct"].normalize(), "f")} for p in allocations.fund_mix(conn, f)]
+             for f in allocations.all_mixes(conn)}
+    return {"funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
+            "pools": rows(conn, "SELECT id, name FROM pool ORDER BY name"), "mixes": mixes}
+
+
 @staff.get("/distributions/new", response_class=HTMLResponse)
 def distribution_new_form(request: Request):
     with db(request) as conn:
-        funds_list = rows(conn, "SELECT id, number, name FROM fund ORDER BY number")
-    return render(request, "distribution_form.html", nav="distributions", funds=funds_list, form={}, error=None)
+        lists = distribution_form_lists(conn)
+    return render(request, "distribution_form.html", nav="distributions", form={}, error=None, **lists)
 
 
 @staff.post("/distributions/new")
 def distribution_new(
     request: Request, fund_id: int = Form(...), amount: str = Form(...), purpose: str = Form(...),
     payee: str = Form(""), requested_by: str = Form(...), needed_by: str = Form(""),
-    action: str = Form("draft"),
+    action: str = Form("draft"), source_pool: str = Form(""),
 ):
     form = locals().copy()
     form.pop("request")
@@ -831,22 +840,29 @@ def distribution_new(
         needed = parse_date(needed_by, "Needed by") if needed_by else None
         if not purpose.strip() or not requested_by.strip():
             raise ValueError("Say what the money is for and who is asking")
+        with db(request) as conn:
+            if source_pool:
+                if not source_pool.isdigit() or not rows(conn, "SELECT 1 FROM pool WHERE id = %s", (int(source_pool),)):
+                    raise ValueError("Pick a pool from the list")
+                mix = {int(source_pool): Decimal(100)}
+            else:
+                mix = allocations.all_mixes(conn).get(fund_id)
+                if not mix:
+                    raise ValueError("This fund has no default pool mix. Pick the pool to take the money from.")
     except ValueError as exc:
         with db(request) as conn:
-            funds_list = rows(conn, "SELECT id, number, name FROM fund ORDER BY number")
+            lists = distribution_form_lists(conn)
         return render(request, "distribution_form.html", status_code=400, nav="distributions",
-                      funds=funds_list, form=form, error=str(exc))
+                      form=form, error=str(exc), **lists)
     status = "submitted" if action == "submit" else "draft"
     with db(request) as conn:
         dist_id = conn.execute("""
             INSERT INTO distribution (fund_id, amount, purpose, payee, requested_by, needed_by, status,
-                                      submitted_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END) RETURNING id
+                                      submitted_at, source_pool_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END, %s) RETURNING id
         """, (fund_id, value, purpose.strip(), payee.strip() or None, requested_by.strip(), needed,
-              status, status)).fetchone()[0]
-        mix = allocations.all_mixes(conn).get(fund_id)
-        if mix:
-            allocations.set_distribution_slices(conn, dist_id, value, mix)
+              status, status, int(source_pool) if source_pool else None)).fetchone()[0]
+        allocations.set_distribution_slices(conn, dist_id, value, mix)
     return RedirectResponse("/distributions", status_code=303)
 
 
@@ -907,7 +923,7 @@ def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal,
             flows[f] = pool_math.Flow(c, d)
     first_day = pool_math.period_start(start, period_end, frequency)
     daily = None
-    if not pool["unitized"]:
+    if not pool["unitized"] and pool.get("share_method", "adb") == "adb":
         daily = {f: pool_math.average_daily_balance(opening.get(f, pool_math.Holding()).balance, dated.get(f, []),
                                                     first_day, period_end)
                  for f in sorted(set(opening) | set(flows))}
@@ -1108,7 +1124,12 @@ POOL_CATEGORIES = [
     "Global Allocation", "Multistrategy", "Money Market - Taxable",
 ]
 POOL_DETAIL_FIELDS = ["category", "fund_inception", "share_class_inception", "expense_gross",
-                      "expense_gross_asof", "expense_net", "expense_net_asof", "manager_vendor_id"]
+                      "expense_gross_asof", "expense_net", "expense_net_asof", "manager_vendor_id", "share_method"]
+SHARE_METHODS = {
+    "adb": "Average daily balance: money counts from the day it arrives",
+    "start": "Start of period: money that arrives buys in at the previous valuation and counts for the whole period",
+}
+TEMPLATES.env.globals["SHARE_METHODS"] = SHARE_METHODS
 
 
 def vendor_options(conn) -> tuple[list[dict], dict | None]:
@@ -1211,6 +1232,10 @@ def parse_pool_details(form: dict, vendor_names: dict[int, str]) -> dict:
         raise ValueError("The net expense ratio can't be more than the gross ratio (net is after fee waivers)")
     if out["share_class_inception"] and out["fund_inception"] and out["share_class_inception"] < out["fund_inception"]:
         raise ValueError("The share class can't start before the fund")
+    method = form.get("share_method", "adb") or "adb"
+    if method not in SHARE_METHODS:
+        raise ValueError("Pick how the pool shares its results")
+    out["share_method"] = method
     vid = form.get("manager_vendor_id", "").strip()
     if vid:
         if not vid.isdigit() or int(vid) not in vendor_names:
@@ -1249,7 +1274,7 @@ async def pool_edit(request: Request, pool_id: int):
                    share_class_inception = %(share_class_inception)s, expense_gross = %(expense_gross)s,
                    expense_gross_asof = %(expense_gross_asof)s, expense_net = %(expense_net)s,
                    expense_net_asof = %(expense_net_asof)s, manager_vendor_id = %(manager_vendor_id)s,
-                   manager_name = %(manager_name)s
+                   manager_name = %(manager_name)s, share_method = %(share_method)s
             WHERE id = %(id)s
         """, {**d, "id": pool_id})
     return RedirectResponse(f"/pools/{pool_id}", status_code=303)
@@ -1299,8 +1324,9 @@ def save_valuation(conn, pool_id: int, end: date, frequency: str, mv: Decimal, r
         """, (vid, a.fund_id, a.opening_balance, a.contributions, a.distributions, a.income, a.realized, a.unrealized,
               a.management_fee, a.other_fees, a.units_begin, a.units_new, a.units, a.ownership, a.gain,
               a.closing_balance, a.adb, a.result_share))
-    conn.execute("UPDATE pool_valuation SET period_start = %s, period_days = %s WHERE id = %s",
-                 (result.period_start, (end - result.period_start).days + 1, vid))
+    conn.execute("UPDATE pool_valuation SET period_start = %s, period_days = %s, share_method = %s WHERE id = %s",
+                 (result.period_start, (end - result.period_start).days + 1,
+                  None if result.total_units is not None else ("adb" if result.daily else "start"), vid))
     for fund_id, db_ in (result.daily or {}).items():
         for seq, st in enumerate(db_.stretches, 1):
             conn.execute("""
@@ -1420,18 +1446,19 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
         else:
             # Each gift belongs to the first valuation on or after its date.
             gifts = rows(conn, """
-                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, sum(gp.amount) AS amount
+                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, g.gift_date,
+                       sum(gp.amount) AS amount
                 FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
                 JOIN donor d ON d.id = g.donor_id
                 JOIN LATERAL (SELECT id FROM pool_valuation v
                               WHERE v.pool_id = %s AND v.period_end >= g.gift_date
                               ORDER BY v.period_end LIMIT 1) v ON TRUE
                 WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
-                GROUP BY g.fund_id, g.donor_id, d.name, v.id
+                GROUP BY g.fund_id, g.donor_id, d.name, v.id, g.gift_date
             """, (pool_id, pool_id, val["period_end"], fund_ids))
             history = rows(conn, """
-                SELECT a.*, v.id AS valuation_id FROM pool_allocation a
-                JOIN pool_valuation v ON v.id = a.valuation_id
+                SELECT a.*, v.id AS valuation_id, v.period_start, v.period_end, v.share_method AS method
+                FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
                 WHERE v.pool_id = %s AND v.period_end <= %s ORDER BY v.period_end
             """, (pool_id, val["period_end"]))
     donor_rows = []
@@ -1443,15 +1470,20 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
             bought = {g["donor_id"]: g["weight"] for g in gifts if g["fund_id"] == a["fund_id"]}
             shares = pool_math.donor_shares(a["closing_balance"], a["gain"], bought)
         else:
-            # Percent ownership of the fund, rolled forward valuation by valuation.
-            periods = [
-                pool_math.FundPeriod(
+            # Percent ownership of the fund, rolled forward valuation by valuation. In a pool that
+            # shares by average daily balance, donors share each period's result the same way.
+            periods = []
+            for h in (h for h in history if h["fund_id"] == a["fund_id"]):
+                mine = [g for g in gifts if g["fund_id"] == a["fund_id"] and g["valuation_id"] == h["valuation_id"]]
+                totals: dict[int, Decimal] = {}
+                dated: dict[int, list] = {}
+                for g in mine:
+                    totals[g["donor_id"]] = totals.get(g["donor_id"], Decimal(0)) + g["amount"]
+                    dated.setdefault(g["donor_id"], []).append((g["gift_date"], g["amount"]))
+                by_adb = h["method"] != "start" and h["period_start"] is not None
+                periods.append(pool_math.FundPeriod(
                     h["opening_balance"], h["contributions"], h["distributions"], h["closing_balance"], h["gain"],
-                    {g["donor_id"]: g["amount"] for g in gifts
-                     if g["fund_id"] == a["fund_id"] and g["valuation_id"] == h["valuation_id"]},
-                )
-                for h in history if h["fund_id"] == a["fund_id"]
-            ]
+                    totals, dated if by_adb else None, h["period_start"], h["period_end"]))
             shares = pool_math.fund_ownership(periods)
         for d, (share, gain, value) in sorted(shares.items(), key=lambda kv: -kv[1][2]):
             row = {"fund": a["fund"], "donor_id": d, "donor": names[d], "share": share, "gain": gain, "value": value}

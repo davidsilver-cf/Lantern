@@ -32,6 +32,7 @@ def test_parse_full_form():
 
 def test_parse_blank_form_clears_everything():
     d = staff.parse_pool_details({k: "" for k in form()}, NAMES)
+    assert d.pop("share_method") == "adb"
     assert all(v is None for v in d.values())
 
 

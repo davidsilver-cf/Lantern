@@ -76,3 +76,22 @@ def test_without_adb_the_old_rule_stands():
     opening = {1: pm.Holding(D("100000")), 2: pm.Holding(D("100000"))}
     r = pm.allocate(opening, {2: pm.Flow(D("100000"))}, D("306000"), unitized=False)
     assert r.allocations[0].gain == D("2000.00") and r.allocations[0].adb is None
+
+
+def test_donor_shares_follow_average_daily_balance():
+    from datetime import date
+    from decimal import Decimal as D
+    from app.pools import FundPeriod, fund_ownership
+    # Month 1: Ada gives 1,000 on day 1. Month 2: Bo gives 1,000 on Feb 15; the fund earns 100.
+    p1 = FundPeriod(D(0), D(1000), D(0), D(1000), D(0), {1: D(1000)}, {1: [(date(2026, 1, 1), D(1000))]},
+                    date(2026, 1, 1), date(2026, 1, 31))
+    p2 = FundPeriod(D(1000), D(1000), D(0), D(2100), D(100), {2: D(1000)}, {2: [(date(2026, 2, 15), D(1000))]},
+                    date(2026, 2, 1), date(2026, 2, 28))
+    out = fund_ownership([p1, p2])
+    assert out[1][1] + out[2][1] == D(100) and out[1][2] + out[2][2] == D(2100)
+    # Bo held his 1,000 for 14 of 28 days, so he earns a third of the gain, not half.
+    assert out[2][1] == D("33.33") and out[1][1] == D("66.67")
+    # Without dates (start-of-period pools) the stakes split it evenly.
+    flat = fund_ownership([FundPeriod(p.opening, p.contributions, p.distributions, p.closing, p.gain, p.gifts)
+                           for p in (p1, p2)])
+    assert flat[2][1] == D("50.00")

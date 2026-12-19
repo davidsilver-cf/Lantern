@@ -217,7 +217,8 @@ def donor_periods(conn, fund_id: int, pool_id: int, unitized: bool) -> dict[int,
     gain/loss balances. Donors always add up to the fund.
     """
     lines = _rows(conn, """
-        SELECT a.*, v.id AS valuation_id, v.period_end, v.unit_value_begin
+        SELECT a.*, v.id AS valuation_id, v.period_end, v.unit_value_begin, v.period_start,
+               v.share_method AS method
         FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
         WHERE a.fund_id = %s AND v.pool_id = %s ORDER BY v.period_end
     """, (fund_id, pool_id))
@@ -243,9 +244,23 @@ def donor_periods(conn, fund_id: int, pool_id: int, unitized: bool) -> dict[int,
                 bought[d] = bought.get(d, ZERO) + (g["units"] or ZERO)
             shares_by_period.append(pool_math.donor_shares(a["closing_balance"], a["gain"], dict(bought)))
     else:
+        # In an average-daily-balance pool, donors share each period by ADB, as on the valuation page.
+        dated_rows = _rows(conn, """
+            SELECT g.donor_id, v.id AS valuation_id, g.gift_date, sum(gp.amount) AS amount
+            FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
+            JOIN LATERAL (SELECT id FROM pool_valuation v
+                          WHERE v.pool_id = %s AND v.period_end >= g.gift_date
+                          ORDER BY v.period_end LIMIT 1) v ON TRUE
+            WHERE g.fund_id = %s GROUP BY g.donor_id, v.id, g.gift_date
+        """, (pool_id, pool_id, fund_id))
+        dated: dict[int, dict[int, list]] = {}
+        for g in dated_rows:
+            dated.setdefault(g["valuation_id"], {}).setdefault(g["donor_id"], []).append((g["gift_date"], g["amount"]))
         shares_by_period = pool_math.ownership_series([
             pool_math.FundPeriod(a["opening_balance"], a["contributions"], a["distributions"], a["closing_balance"],
-                                 a["gain"], {d: g["amount"] for d, g in by_val.get(a["valuation_id"], {}).items()})
+                                 a["gain"], {d: g["amount"] for d, g in by_val.get(a["valuation_id"], {}).items()},
+                                 dated.get(a["valuation_id"], {}) if a["method"] != "start" and a["period_start"] else None,
+                                 a["period_start"], a["period_end"])
             for a in lines])
 
     out: dict[int, list[Period]] = {}

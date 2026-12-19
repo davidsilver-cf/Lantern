@@ -3,8 +3,8 @@
 {% block body %}
 <div class="head"><div><h1>Distributions</h1><div class="sub">Spending requests from a fund. Submitted requests wait for approval in Campfire.</div></div><a class="btn" href="/distributions/new">Request a distribution</a></div>
 <div class="panel">
-{% if items %}<table><tr><th>Requested</th><th>Fund</th><th>Purpose</th><th>Requested by</th><th class="num">Amount</th><th>Status</th><th></th></tr>
-{% for d in items %}<tr><td>{{ d.created_at.date() }}</td><td>{{ d.fund }}</td><td>{{ d.purpose }}{% if d.payee %}<div class="muted">Pay {{ d.payee }}</div>{% endif %}</td><td>{{ d.requested_by }}</td><td class="num">{{ d.amount|money }}</td>
+{% if items %}<table><tr><th>Requested</th><th>Fund</th><th>From</th><th>Purpose</th><th>Requested by</th><th class="num">Amount</th><th>Status</th><th></th></tr>
+{% for d in items %}<tr><td>{{ d.created_at.date() }}</td><td>{{ d.fund }}</td><td>{{ d.pools }}{% if not d.source_pool_id and d.pools %}<div class="muted">Default allocation</div>{% endif %}</td><td>{{ d.purpose }}{% if d.payee %}<div class="muted">Pay {{ d.payee }}</div>{% endif %}</td><td>{{ d.requested_by }}</td><td class="num">{{ d.amount|money }}</td>
 <td><span class="badge {{ {'submitted':'warn','approved':'ok','rejected':'bad'}.get(d.status, '') }}">{{ DIST_STATUS[d.status] }}</span></td>
 <td>{% if d.status == 'draft' %}<form method="post" action="/distributions/{{ d.id }}/submit"><button class="btn ghost">Submit</button></form>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No distribution requests yet.</p>{% endif %}

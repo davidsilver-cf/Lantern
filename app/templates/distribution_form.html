@@ -9,6 +9,16 @@
     <label>Fund<select name="fund_id">{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if form.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></label>
     <label>Amount ($)<input name="amount" value="{{ form.amount or '' }}" inputmode="decimal" required></label>
   </div>
+  <label>Take the money from <span class="hint">By default the distribution comes out of each pool in the fund's default allocation. Pick one pool to take it all from there.</span>
+    <select name="source_pool" id="source-pool"><option value="">The fund's default allocation</option>
+    {% for p in pools %}<option value="{{ p.id }}" {{ 'selected' if form.source_pool|string == p.id|string }}>{{ p.name }} only</option>{% endfor %}</select></label>
+  <p class="muted" id="mix-note"></p>
+  <script>(() => {
+    const mixes = {{ mixes|tojson }}, fund = document.querySelector("[name=fund_id]"), src = document.getElementById("source-pool"), note = document.getElementById("mix-note");
+    const show = () => { const m = mixes[fund.value] || [];
+      note.textContent = src.value ? "" : (m.length ? "Default allocation: " + m.map(x => x.pool + " " + x.pct + "%").join(", ") : "This fund has no default allocation. Pick a pool."); };
+    fund.addEventListener("change", show); src.addEventListener("change", show); show();
+  })();</script>
   <label>Purpose<input name="purpose" value="{{ form.purpose or '' }}" placeholder="For example, spring scholarships" required></label>
   <div class="row">
     <label>Payee <span class="hint">Optional</span><input name="payee" value="{{ form.payee or '' }}"></label>
