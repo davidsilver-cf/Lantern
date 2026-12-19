@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_pool.html" import summary, funds_table %}
+{% extends "base.html" %}{% from "_pool.html" import summary, funds_table, adb_trail %}
 {% block title %}{{ pool.name }}{% include "_transactions.html" %}
 {% endblock %}
 {% block body %}
@@ -90,6 +90,7 @@
 {{ summary(r, pool.unitized) }}
 <h2 style="margin-top:18px">By fund</h2>
 <div class="wide">{{ funds_table(r.allocations, pool.unitized, names) }}</div>
+{% if r.daily %}<h2 style="margin-top:18px">Average daily balance</h2>{{ adb_trail(trail_from_result(r, names), r.period_start, preview_end, (preview_end - r.period_start).days + 1) }}{% endif %}
 </div>{% endif %}
 
 <div class="panel"><h2>Current ownership</h2>

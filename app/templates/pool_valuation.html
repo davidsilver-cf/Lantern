@@ -1,10 +1,11 @@
-{% extends "base.html" %}{% from "_pool.html" import summary, funds_table %}
+{% extends "base.html" %}{% from "_pool.html" import summary, funds_table, adb_trail %}
 {% block title %}{{ pool.name }} · {{ val.period_end }}{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ pool.name }} · {{ val.period_end }}</h1><div class="sub">{{ VALUATION_FREQ[val.frequency] }} valuation{% if prior %} for the period after {{ prior.period_end }}{% endif %}{% if val.notes %} · {{ val.notes }}{% endif %}{% if val.statement_id %} · <a href="/pools/{{ pool.id }}/statements/{{ val.statement_id }}" target="_blank">Source statement</a>{% endif %}</div></div>
   <div class="actions"><a class="btn ghost" href="/pools/{{ pool.id }}">Back to pool</a>{% if is_latest %}<form method="post" action="/pools/{{ pool.id }}/valuations/{{ val.id }}/delete"><button class="btn ghost">Delete valuation</button></form>{% endif %}</div></div>
 <div class="panel"><h2>Valuation summary</h2>{{ summary(summary_, pool.unitized) }}</div>
 <div class="panel"><h2>Allocated to funds</h2><div class="wide">{{ funds_table(allocs, pool.unitized) }}</div></div>
+{% if trail %}<div class="panel"><h2>Average daily balance: audit trail</h2>{{ adb_trail(trail, val.period_start, val.period_end, val.period_days, "/pools/" ~ pool.id ~ "/valuations/" ~ val.id ~ "/adb.csv") }}</div>{% elif not pool.unitized %}<div class="panel"><h2>Average daily balance</h2><p class="muted">This valuation was saved before Lantern shared results by average daily balance, so it has no audit trail.</p></div>{% endif %}
 <div class="panel"><h2>Allocated to donors</h2>
 <p class="muted">{% if pool.unitized %}Each gift bought shares at the beginning NAV per share of the period it came in. A donor owns their shares as a percent of the pool's shares.{% else %}A donor owns a percent of the fund: their value at the last valuation plus their gifts since, as a share of the fund.{% endif %}</p>
 {% if donor_rows %}<table><tr><th>Donor</th><th>Fund</th>{% if pool.unitized %}<th class="num">Shares owned</th>{% endif %}<th class="num">{{ "% of pool shares" if pool.unitized else "% of fund" }}</th><th class="num">Net change</th><th class="num">Value</th></tr>

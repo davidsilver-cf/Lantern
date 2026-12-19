@@ -127,3 +127,6 @@ nav.side .brand .word { color: #fff; }
 .details-grid .item .k small { font-weight: 400; color: var(--muted); margin-left: 6px; }
 .details-grid .item .v { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) { .details-grid { grid-template-columns: 1fr; } }
+details.adb { border-top: 1px solid var(--line, #e8e4da); padding: 10px 0; }
+details.adb summary { cursor: pointer; }
+details.adb table { margin-top: 8px; }
