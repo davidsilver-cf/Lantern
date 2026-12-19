@@ -22,6 +22,7 @@ from fastapi.templating import Jinja2Templates
 from . import pledges as pledge_math
 from . import charts
 from . import pools as pool_math
+from . import spending
 from . import statements as stmt
 from . import vendors as vendor_sync
 
@@ -33,11 +34,6 @@ RESTRICTIONS = {
     "temporary": "Temporarily restricted",
     "board": "Board-designated",
     "pass_through": "Pass-through",
-}
-SPEND_BASES = {
-    "trailing_12q": "Trailing 12-quarter average",
-    "trailing_20q": "Trailing 20-quarter average",
-    "prior_year_end": "Prior year-end market value",
 }
 METHODS = {"check": "Check", "wire": "Wire", "stock": "Stock", "cash": "Cash"}
 FREQUENCIES = {"annual": "Annual", "quarterly": "Quarterly", "monthly": "Monthly"}
@@ -86,7 +82,7 @@ def ratio_fmt(x) -> str:
 
 TEMPLATES.env.filters["ratio"] = ratio_fmt
 TEMPLATES.env.globals.update(
-    RESTRICTIONS=RESTRICTIONS, SPEND_BASES=SPEND_BASES, METHODS=METHODS,
+    RESTRICTIONS=RESTRICTIONS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS,
     FREQUENCIES=FREQUENCIES, VALUATION_FREQ=VALUATION_FREQ, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
     STATEMENT_LABELS=stmt.LABELS, STATEMENT_TARGET=STATEMENT_TARGET,
 )
@@ -230,6 +226,38 @@ def dashboard(request: Request):
 
 # ---------- funds ----------
 
+def fy_end_month(conn) -> int:
+    found = rows(conn, "SELECT value FROM app_setting WHERE key = 'fiscal_year_end_month'")
+    return int(found[0]["value"]) if found else 6
+
+
+def fund_policy(fund: dict) -> spending.Policy:
+    return spending.Policy(fund["spend_rate"], fund["spend_periods"], fund["spend_unit"], fund["spend_lag_months"])
+
+
+def fund_spending(conn, fund: dict, today: date | None = None) -> tuple[spending.Policy, spending.Result]:
+    """This fiscal year's spendable amount for a fund, from its value at each valuation."""
+    history = [(r["period_end"], r["closing_balance"]) for r in rows(conn, """
+        SELECT v.period_end, a.closing_balance FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
+        WHERE a.fund_id = %s ORDER BY v.period_end
+    """, (fund["id"],))]
+    start, end = spending.fiscal_year(today or date.today(), fy_end_month(conn))
+    policy = fund_policy(fund)
+    return policy, spending.compute(policy, history, start, end)
+
+
+@staff.post("/settings/fiscal-year")
+def fiscal_year_save(request: Request, month: int = Form(...)):
+    if not 1 <= month <= 12:
+        raise HTTPException(status_code=400, detail="Pick a month")
+    with db(request) as conn:
+        conn.execute("""
+            INSERT INTO app_setting (key, value) VALUES ('fiscal_year_end_month', %s)
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+        """, (str(month),))
+    return RedirectResponse("/funds", status_code=303)
+
+
 @staff.get("/funds", response_class=HTMLResponse)
 def funds(request: Request):
     with db(request) as conn:
@@ -240,7 +268,8 @@ def funds(request: Request):
                              WHERE fund_id = f.id AND status = 'approved'), 0) AS distributed
             FROM fund f LEFT JOIN pool p ON p.id = f.pool_id ORDER BY f.number
         """)
-    return render(request, "funds.html", nav="funds", funds=items)
+        fy_month = fy_end_month(conn)
+    return render(request, "funds.html", nav="funds", funds=items, fy_month=fy_month)
 
 
 @staff.get("/funds/{fund_id}", response_class=HTMLResponse)
@@ -272,6 +301,8 @@ def fund_detail(request: Request, fund_id: int):
             WHERE a.fund_id = %s ORDER BY v.period_end
         """, (fund_id,))
         tx = transactions(conn, fund_ids=[fund_id])
+        policy, spend = fund_spending(conn, fund)
+        fy_month = fy_end_month(conn)
     s = charts.SERIES
     labels = [period_label(p["period_end"], p["frequency"]) for p in periods]
     by_donor: dict[int, dict] = {}
@@ -304,12 +335,13 @@ def fund_detail(request: Request, fund_id: int):
         "total_gifts": total_gifts,
         "growth": sum((p["gain"] for p in periods), Decimal(0)),
         "pledged": sum((p["total_amount"] for p in open_pledges), Decimal(0)),
-        "spend": (value[0]["closing_balance"] * fund["spend_rate"]) if value else None,
+        "spend": spend.amount,
     }
     return render(request, "fund_detail.html", nav="funds", fund=fund, gifts=gifts,
                   dists=dists, pledges=open_pledges, value=value[0] if value else None,
                   periods=periods, charts=fund_charts, donors=donors, stats=stats,
-                  tx=tx, tx_scope="fund")
+                  tx=tx, tx_scope="fund", policy=policy, spend=spend,
+                  policy_text=policy.describe(fy_month))
 
 
 @staff.get("/funds/{fund_id}/edit", response_class=HTMLResponse)
@@ -317,32 +349,48 @@ def fund_edit_form(request: Request, fund_id: int):
     with db(request) as conn:
         fund = one(conn, "SELECT * FROM fund WHERE id = %s", (fund_id,))
         pools = rows(conn, "SELECT * FROM pool ORDER BY name")
-    return render(request, "fund_form.html", nav="funds", fund=fund, pools=pools, error=None)
+        fy_month = fy_end_month(conn)
+    return render(request, "fund_form.html", nav="funds", fund=fund, pools=pools, error=None, fy_month=fy_month)
 
 
 @staff.post("/funds/{fund_id}/edit")
 def fund_edit(
     request: Request, fund_id: int,
-    name: str = Form(...), restriction: str = Form(...), spend_basis: str = Form(...),
-    spend_rate: str = Form(...), pool_id: int = Form(...), is_operating: str | None = Form(None),
+    name: str = Form(...), restriction: str = Form(...), spend_rate: str = Form(...),
+    spend_periods: str = Form(...), spend_unit: str = Form(...), spend_lag_months: str = Form("0"),
+    pool_id: int = Form(...), is_operating: str | None = Form(None),
 ):
+    form = {"name": name, "restriction": restriction, "spend_unit": spend_unit, "pool_id": pool_id,
+            "is_operating": bool(is_operating)}
     try:
-        if restriction not in RESTRICTIONS or spend_basis not in SPEND_BASES:
-            raise ValueError("Pick a restriction and a spend basis from the list")
-        rate = Decimal(spend_rate) / 100
+        if restriction not in RESTRICTIONS:
+            raise ValueError("Pick a restriction from the list")
+        if spend_unit not in spending.UNITS:
+            raise ValueError("Pick quarters or months for the spend basis")
+        try:
+            rate = Decimal(spend_rate.strip().rstrip("%")) / 100
+        except InvalidOperation:
+            raise ValueError("Spend rate must be a number, for example 4.5")
         if not Decimal(0) <= rate <= Decimal("0.2"):
             raise ValueError("Spend rate must be between 0% and 20%")
-    except (ValueError, InvalidOperation) as exc:
+        if not spend_periods.strip().isdigit() or not 1 <= int(spend_periods) <= 60:
+            raise ValueError("The spend basis length must be a whole number from 1 to 60")
+        if not spend_lag_months.strip().isdigit() or not 0 <= int(spend_lag_months) <= 24:
+            raise ValueError("The delay must be a whole number of months from 0 to 24")
+    except ValueError as exc:
         with db(request) as conn:
             fund = one(conn, "SELECT * FROM fund WHERE id = %s", (fund_id,))
             pools = rows(conn, "SELECT * FROM pool ORDER BY name")
-        msg = str(exc) if isinstance(exc, ValueError) else "Spend rate must be a number"
-        return render(request, "fund_form.html", status_code=400, nav="funds", fund=fund, pools=pools, error=msg)
+            fy_month = fy_end_month(conn)
+        fund.update(form, spend_periods=spend_periods, spend_lag_months=spend_lag_months, spend_rate_raw=spend_rate)
+        return render(request, "fund_form.html", status_code=400, nav="funds", fund=fund, pools=pools,
+                      error=str(exc), fy_month=fy_month)
     with db(request) as conn:
         conn.execute("""
-            UPDATE fund SET name = %s, restriction = %s, spend_basis = %s, spend_rate = %s,
-                   pool_id = %s, is_operating = %s WHERE id = %s
-        """, (name.strip(), restriction, spend_basis, rate, pool_id, bool(is_operating), fund_id))
+            UPDATE fund SET name = %s, restriction = %s, spend_rate = %s, spend_periods = %s, spend_unit = %s,
+                   spend_lag_months = %s, pool_id = %s, is_operating = %s WHERE id = %s
+        """, (name.strip(), restriction, rate, int(spend_periods), spend_unit, int(spend_lag_months), pool_id,
+              bool(is_operating), fund_id))
     return RedirectResponse(f"/funds/{fund_id}", status_code=303)
 
 

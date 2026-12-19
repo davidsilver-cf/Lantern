@@ -8,7 +8,7 @@
   <div class="stat"><div class="label">Value in pool</div><div class="value hero">{% if value %}{{ value.closing_balance|money }}{% else %}—{% endif %}</div><div class="note">{% if value %}{{ value.ownership|pct }} of {{ fund.pool }} at {{ value.period_end }}{% else %}Not valued yet{% endif %}</div></div>
   <div class="stat"><div class="label">Lifetime gifts</div><div class="value">{{ stats.total_gifts|money }}</div><div class="note">{{ gifts|length }} gift{{ "" if gifts|length == 1 else "s" }} from {{ donors|length }} donor{{ "" if donors|length == 1 else "s" }}</div></div>
   <div class="stat"><div class="label">Investment return</div><div class="value">{{ stats.growth|signed }}</div><div class="note">income and gains net of fees, all periods</div></div>
-  <div class="stat"><div class="label">Spendable at policy</div><div class="value">{% if stats.spend is not none %}{{ stats.spend|money }}{% else %}—{% endif %}</div><div class="note">{{ fund.spend_rate|pct }} of current value{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %}</div></div>
+  <div class="stat"><div class="label">Spendable at policy</div><div class="value">{% if stats.spend is not none %}{{ stats.spend|money }}{% else %}—{% endif %}</div><div class="note">FY ending {{ spend.fy_end }}{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %}</div></div>
 </div>
 {% if charts.value %}<div class="grid cols-3-1">
   <div class="panel"><h2>Value over time</h2><p class="chart-sub">The fund's value in its pool each period against the gifts it has received</p>{{ charts.value }}</div>
@@ -21,7 +21,7 @@
 <div class="grid cols-2">
 <div class="panel"><h2>Fund details</h2><dl class="facts">
   <dt>Restriction</dt><dd>{{ RESTRICTIONS[fund.restriction] }}</dd>
-  <dt>Spend policy</dt><dd>{{ fund.spend_rate|pct }} of {{ SPEND_BASES[fund.spend_basis]|lower }}</dd>
+  <dt>Spend policy</dt><dd>{{ policy_text }}</dd>
   <dt>Investment pool</dt><dd>{% if fund.pool_id %}<a href="/pools/{{ fund.pool_id }}">{{ fund.pool }}</a>{% else %}None{% endif %}</dd>
   <dt>Value in pool</dt><dd>{% if value %}{{ value.closing_balance|money }} ({{ value.ownership|pct }} of the pool) at {{ value.period_end }}{% else %}<span class="muted">Not valued yet</span>{% endif %}</dd>
   <dt>Operating fund</dt><dd>{{ "Yes" if fund.is_operating else "No" }}</dd>
@@ -31,6 +31,14 @@
 {% if pledges %}<table><tr><th>Donor</th><th>Pledged</th><th class="num">Amount</th></tr>
 {% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.donor }}</a></td><td>{{ p.pledge_date }}</td><td class="num">{{ p.total_amount|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No open pledges.</p>{% endif %}</div>
+</div>
+<div class="panel"><h2>Spending for the fiscal year {{ spend.fy_start }} to {{ spend.fy_end }}</h2>
+<p class="chart-sub">{{ policy_text }}</p>
+<table><tr><th>Period end</th><th class="num">Fund value</th></tr>
+{% for d, v in spend.rows %}<tr><td>{{ d }}</td><td class="num">{% if v is none %}<span class="muted">Not invested yet, left out</span>{% else %}{{ v|money }}{% endif %}</td></tr>{% endfor %}
+<tr class="total"><td>Average{% if spend.missing %} of {{ spend.rows|length - spend.missing }} values{% endif %}</td><td class="num">{{ spend.average|money if spend.average is not none else "—" }}</td></tr>
+<tr class="total"><td>Spendable at {{ fund.spend_rate|pct }}</td><td class="num">{{ spend.amount|money if spend.amount is not none else "—" }}</td></tr></table>
+{% if spend.average is none %}<p class="muted">The fund had no value in a pool during the window, so there is nothing to spend yet.</p>{% endif %}
 </div>
 <div class="panel"><h2>Distribution requests</h2>
 {% if dists %}<table><tr><th>Requested</th><th>Purpose</th><th>Status</th><th class="num">Amount</th></tr>

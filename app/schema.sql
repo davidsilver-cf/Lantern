@@ -192,6 +192,22 @@ CREATE TABLE IF NOT EXISTS statement_import (
 );
 ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS statement_id BIGINT REFERENCES statement_import(id);
 
+-- Spending policy: rate x average of the last N quarter-ends or month-ends, with an optional delay.
+ALTER TABLE fund ADD COLUMN IF NOT EXISTS spend_periods INTEGER;
+ALTER TABLE fund ADD COLUMN IF NOT EXISTS spend_unit TEXT NOT NULL DEFAULT 'quarter';
+ALTER TABLE fund ADD COLUMN IF NOT EXISTS spend_lag_months INTEGER NOT NULL DEFAULT 0;
+UPDATE fund SET spend_periods = CASE spend_basis WHEN 'trailing_20q' THEN 20 WHEN 'prior_year_end' THEN 1 ELSE 12 END
+WHERE spend_periods IS NULL;
+ALTER TABLE fund ALTER COLUMN spend_periods SET DEFAULT 12;
+ALTER TABLE fund ALTER COLUMN spend_periods SET NOT NULL;
+
+-- Organization settings.
+CREATE TABLE IF NOT EXISTS app_setting (
+    key    TEXT PRIMARY KEY,
+    value  TEXT NOT NULL
+);
+INSERT INTO app_setting (key, value) VALUES ('fiscal_year_end_month', '6') ON CONFLICT (key) DO NOTHING;
+
 -- Pool details (Dave, 2026-12-19): descriptors shown on the pool page.
 ALTER TABLE pool ADD COLUMN IF NOT EXISTS category               TEXT;
 ALTER TABLE pool ADD COLUMN IF NOT EXISTS fund_inception         DATE;

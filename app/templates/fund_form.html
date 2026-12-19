@@ -1,5 +1,34 @@
 {% extends "base.html" %}
-{% block title %}Edit {{ fund.name }}{% endblock %}
+{% block title %}Edit {{ fund.name }}<script>
+// Live plain-English example of the policy as it is being edited.
+(function () {
+  var box = document.getElementById('policy-example'); if (!box) return;
+  var fyMonth = Number(box.dataset.fyMonth);
+  var form = box.closest('form');
+  var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  function monthEnd(y, m) { while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return new Date(y, m, 0); }
+  function fmt(d) { return months[d.getMonth()].slice(0, 3) + ' ' + d.getDate() + ', ' + d.getFullYear(); }
+  function update() {
+    var rate = parseFloat(form.spend_rate.value), n = parseInt(form.spend_periods.value, 10);
+    var lag = parseInt(form.spend_lag_months.value || '0', 10), unit = form.spend_unit.value;
+    if (!(rate >= 0) || !(n >= 1) || !(lag >= 0)) { box.textContent = 'Enter a rate, a length and a delay to see an example.'; return; }
+    var now = new Date(), fyEnd = monthEnd(now.getFullYear(), fyMonth);
+    if (fyEnd < now) fyEnd = monthEnd(now.getFullYear() + 1, fyMonth);
+    var prior = monthEnd(fyEnd.getFullYear() - 1, fyMonth);
+    var last = monthEnd(prior.getFullYear(), prior.getMonth() + 1 - lag);
+    if (unit === 'quarter') while ((last.getMonth() + 1) % 3) last = monthEnd(last.getFullYear(), last.getMonth());
+    var step = unit === 'quarter' ? 3 : 1;
+    var first = monthEnd(last.getFullYear(), last.getMonth() + 1 - step * (n - 1));
+    var fyStart = new Date(prior.getFullYear(), prior.getMonth(), prior.getDate() + 1);
+    var word = unit === 'quarter' ? 'quarter-end' : 'month-end';
+    box.textContent = 'Example: for the fiscal year ' + fmt(fyStart) + ' to ' + fmt(fyEnd) + ', the fund may spend ' +
+      rate.toFixed(2) + '% of ' + (n === 1 ? 'its value on ' + fmt(last) : 'the average of its value at ' + n + ' ' + word + 's, from ' + fmt(first) + ' through ' + fmt(last)) + '.';
+  }
+  form.querySelectorAll('[data-policy]').forEach(function (el) { el.addEventListener('input', update); });
+  update();
+})();
+</script>
+{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Edit {{ fund.number }} {{ fund.name }}</h1></div></div>
 <div class="panel">
@@ -10,11 +39,53 @@
     <label>Restriction<select name="restriction">{% for k, v in RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if fund.restriction == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label>Investment pool<select name="pool_id">{% for p in pools %}<option value="{{ p.id }}" {{ 'selected' if fund.pool_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>
   </div>
-  <div class="row">
-    <label>Spend basis<select name="spend_basis">{% for k, v in SPEND_BASES.items() %}<option value="{{ k }}" {{ 'selected' if fund.spend_basis == k }}>{{ v }}</option>{% endfor %}</select></label>
-    <label>Spend rate (%)<input name="spend_rate" value="{{ '%.2f'|format(fund.spend_rate * 100) }}" inputmode="decimal"></label>
-  </div>
+  <fieldset class="policy">
+    <legend>Spending policy</legend>
+    <p class="muted">Each fiscal year the fund may spend a percentage of its average value over a window of past quarter-ends or month-ends. Averaging over several years smooths out market swings, so spending stays steady. The organization's fiscal year ends in <strong>{{ MONTHS[fy_month - 1] }}</strong> (change it on the <a href="/funds">Funds</a> page).</p>
+    <div class="row">
+      <label>Spend rate (%) <span class="hint">The share of the average value the fund may spend each year. Most endowments use 4% to 5%.</span>
+        <input name="spend_rate" value="{{ fund.spend_rate_raw or '%.2f'|format(fund.spend_rate * 100) }}" inputmode="decimal" data-policy></label>
+      <label>Delay (months) <span class="hint">How many months before the prior fiscal year end the window stops. 0 means it ends at the prior fiscal year end. A June fiscal year with a 6-month delay averages through December 31, so the budget is known early.</span>
+        <input name="spend_lag_months" value="{{ fund.spend_lag_months }}" inputmode="numeric" data-policy></label>
+    </div>
+    <div class="row">
+      <label>Spend basis: length <span class="hint">How many period-ends to average. 12 quarters or 36 months is three years; 20 quarters is five. Use 1 to spend from a single value.</span>
+        <input name="spend_periods" value="{{ fund.spend_periods }}" inputmode="numeric" data-policy></label>
+      <label>Spend basis: periods <span class="hint">Quarter-ends (Mar, Jun, Sep, Dec) or every month-end. Months need monthly valuations; otherwise the latest valuation fills in.</span>
+        <select name="spend_unit" data-policy>{% for k, v in SPEND_UNITS.items() %}<option value="{{ k }}" {{ 'selected' if fund.spend_unit == k }}>{{ v }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="callout example" id="policy-example" data-fy-month="{{ fy_month }}"></div>
+  </fieldset>
   <label class="check"><input type="checkbox" name="is_operating" {{ 'checked' if fund.is_operating }}> Operating fund (receives admin fees)</label>
   <div class="actions"><button class="btn">Save</button><a class="btn ghost" href="/funds/{{ fund.id }}">Cancel</a></div>
 </form></div>
+<script>
+// Live plain-English example of the policy as it is being edited.
+(function () {
+  var box = document.getElementById('policy-example'); if (!box) return;
+  var fyMonth = Number(box.dataset.fyMonth);
+  var form = box.closest('form');
+  var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  function monthEnd(y, m) { while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return new Date(y, m, 0); }
+  function fmt(d) { return months[d.getMonth()].slice(0, 3) + ' ' + d.getDate() + ', ' + d.getFullYear(); }
+  function update() {
+    var rate = parseFloat(form.spend_rate.value), n = parseInt(form.spend_periods.value, 10);
+    var lag = parseInt(form.spend_lag_months.value || '0', 10), unit = form.spend_unit.value;
+    if (!(rate >= 0) || !(n >= 1) || !(lag >= 0)) { box.textContent = 'Enter a rate, a length and a delay to see an example.'; return; }
+    var now = new Date(), fyEnd = monthEnd(now.getFullYear(), fyMonth);
+    if (fyEnd < now) fyEnd = monthEnd(now.getFullYear() + 1, fyMonth);
+    var prior = monthEnd(fyEnd.getFullYear() - 1, fyMonth);
+    var last = monthEnd(prior.getFullYear(), prior.getMonth() + 1 - lag);
+    if (unit === 'quarter') while ((last.getMonth() + 1) % 3) last = monthEnd(last.getFullYear(), last.getMonth());
+    var step = unit === 'quarter' ? 3 : 1;
+    var first = monthEnd(last.getFullYear(), last.getMonth() + 1 - step * (n - 1));
+    var fyStart = new Date(prior.getFullYear(), prior.getMonth(), prior.getDate() + 1);
+    var word = unit === 'quarter' ? 'quarter-end' : 'month-end';
+    box.textContent = 'Example: for the fiscal year ' + fmt(fyStart) + ' to ' + fmt(fyEnd) + ', the fund may spend ' +
+      rate.toFixed(2) + '% of ' + (n === 1 ? 'its value on ' + fmt(last) : 'the average of its value at ' + n + ' ' + word + 's, from ' + fmt(first) + ' through ' + fmt(last)) + '.';
+  }
+  form.querySelectorAll('[data-policy]').forEach(function (el) { el.addEventListener('input', update); });
+  update();
+})();
+</script>
 {% endblock %}
