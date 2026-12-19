@@ -1,0 +1,219 @@
+"""Pool valuation and allocation.
+
+Each period (month or quarter) staff enter, from the custodian or manager statement,
+the pool's ending valuation, the management fee and any other fees. The pool rolls
+forward as
+
+    beginning value + contributions - distributions
+      + unrealized gain/loss - management fee - other fees = ending valuation
+
+so unrealized gain/loss is what's left once the cash flows and fees are known.
+Each component is allocated to the funds invested in the pool by their ownership:
+
+- Unitized pool: contributions buy new shares at the beginning NAV per share
+  (the first shares cost $10.00), and each fund owns its shares over total shares.
+  Ending NAV per share = ending valuation / ending shares.
+- Non-unitized pool: each fund owns (beginning value + net contributions) / total.
+
+Within a fund, each donor's share follows their cumulative gifts to that fund.
+Every component is rounded to cents with the remainder on the largest holder, so
+funds always add up to the pool and donors to their fund.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
+
+CENT = Decimal("0.01")
+UNIT = Decimal("0.000001")
+INITIAL_NAV = Decimal("10.00")
+ZERO = Decimal(0)
+
+
+@dataclass(frozen=True)
+class Holding:
+    balance: Decimal = ZERO
+    units: Decimal = ZERO
+
+
+@dataclass(frozen=True)
+class Flow:
+    contributions: Decimal = ZERO
+    distributions: Decimal = ZERO
+
+    @property
+    def net(self) -> Decimal:
+        return self.contributions - self.distributions
+
+
+@dataclass(frozen=True)
+class Allocation:
+    fund_id: int
+    opening_balance: Decimal
+    contributions: Decimal
+    distributions: Decimal
+    unrealized: Decimal
+    management_fee: Decimal
+    other_fees: Decimal
+    units_begin: Decimal
+    units_new: Decimal
+    units: Decimal              # ending shares
+    ownership: Decimal          # fraction of the pool, 0..1
+    gain: Decimal               # unrealized - fees: the net change allocated
+    closing_balance: Decimal
+
+
+@dataclass(frozen=True)
+class Result:
+    allocations: list[Allocation]
+    opening_value: Decimal
+    contributions: Decimal
+    distributions: Decimal
+    unrealized: Decimal
+    management_fee: Decimal
+    other_fees: Decimal
+    market_value: Decimal
+    units_begin: Decimal | None
+    units_new: Decimal | None
+    total_units: Decimal | None
+    unit_value_open: Decimal | None
+    unit_value_close: Decimal | None
+
+    @property
+    def net_flows(self) -> Decimal:
+        return self.contributions - self.distributions
+
+    @property
+    def gain(self) -> Decimal:
+        return self.unrealized - self.management_fee - self.other_fees
+
+    @property
+    def period_return(self) -> Decimal | None:
+        base = self.opening_value + self.net_flows
+        return None if base <= 0 else self.gain / base
+
+
+def _cents(x: Decimal) -> Decimal:
+    return x.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _spread(total: Decimal, weights: dict[int, Decimal], total_weight: Decimal, biggest: int | None) -> dict[int, Decimal]:
+    out = {f: _cents(total * w / total_weight) for f, w in weights.items()}
+    if biggest is not None:
+        out[biggest] += total - sum(out.values(), ZERO)
+    return out
+
+
+def allocate(
+    opening: dict[int, Holding],
+    flows: dict[int, Flow],
+    market_value: Decimal,
+    unitized: bool,
+    management_fee: Decimal = ZERO,
+    other_fees: Decimal = ZERO,
+) -> Result:
+    if market_value < 0:
+        raise ValueError("The ending valuation can't be negative")
+    if management_fee < 0 or other_fees < 0:
+        raise ValueError("Enter fees as positive amounts")
+    fund_ids = sorted(set(opening) | set(flows))
+    opening_value = sum((opening.get(f, Holding()).balance for f in fund_ids), ZERO)
+    contributions = sum((flows.get(f, Flow()).contributions for f in fund_ids), ZERO)
+    distributions = sum((flows.get(f, Flow()).distributions for f in fund_ids), ZERO)
+    fees = management_fee + other_fees
+    unrealized = market_value - opening_value - (contributions - distributions) + fees
+
+    nav_open = nav_close = units_begin_total = units_new_total = total_units = None
+    weights: dict[int, Decimal] = {}
+    units_begin: dict[int, Decimal] = {}
+    units_new: dict[int, Decimal] = {}
+    units: dict[int, Decimal] = {}
+    if unitized:
+        units_begin = {f: opening.get(f, Holding()).units for f in fund_ids}
+        units_begin_total = sum(units_begin.values(), ZERO)
+        nav_open = (opening_value / units_begin_total) if units_begin_total > 0 else INITIAL_NAV
+        if nav_open <= 0:
+            raise ValueError("The pool's beginning NAV per share is zero")
+        for f in fund_ids:
+            units_new[f] = (flows.get(f, Flow()).net / nav_open).quantize(UNIT, rounding=ROUND_HALF_UP)
+            units[f] = units_begin[f] + units_new[f]
+            if units[f] < 0:
+                raise ValueError(f"Fund {f} would hold negative shares: its distributions exceed its balance")
+        units_new_total = sum(units_new.values(), ZERO)
+        total_units = sum(units.values(), ZERO)
+        weights = dict(units)
+    else:
+        for f in fund_ids:
+            w = opening.get(f, Holding()).balance + flows.get(f, Flow()).net
+            if w < 0:
+                raise ValueError(f"Fund {f} would have a negative balance: its distributions exceed its balance")
+            weights[f] = w
+    total_weight = sum(weights.values(), ZERO)
+    if total_weight <= 0:
+        if market_value > 0 or fees > 0:
+            raise ValueError("No fund holds anything in this pool yet, so there is nothing to allocate to")
+        total_weight = Decimal(1)
+    if unitized and total_units:
+        nav_close = market_value / total_units
+
+    biggest = max(fund_ids, key=lambda f: (weights[f], -f)) if fund_ids else None
+    closing = _spread(market_value, weights, total_weight, biggest)
+    mgmt = _spread(management_fee, weights, total_weight, biggest)
+    other = _spread(other_fees, weights, total_weight, biggest)
+
+    allocations = []
+    for f in fund_ids:
+        o = opening.get(f, Holding())
+        fl = flows.get(f, Flow())
+        gain = closing[f] - o.balance - fl.net
+        allocations.append(Allocation(
+            fund_id=f,
+            opening_balance=o.balance,
+            contributions=fl.contributions,
+            distributions=fl.distributions,
+            unrealized=gain + mgmt[f] + other[f],
+            management_fee=mgmt[f],
+            other_fees=other[f],
+            units_begin=units_begin.get(f, ZERO),
+            units_new=units_new.get(f, ZERO),
+            units=units.get(f, ZERO),
+            ownership=weights[f] / total_weight,
+            gain=gain,
+            closing_balance=closing[f],
+        ))
+    return Result(
+        allocations=allocations,
+        opening_value=opening_value,
+        contributions=contributions,
+        distributions=distributions,
+        unrealized=unrealized,
+        management_fee=management_fee,
+        other_fees=other_fees,
+        market_value=market_value,
+        units_begin=units_begin_total,
+        units_new=units_new_total,
+        total_units=total_units,
+        unit_value_open=nav_open,
+        unit_value_close=nav_close,
+    )
+
+
+def donor_shares(fund_value: Decimal, gain: Decimal, gifts_by_donor: dict[int, Decimal]) -> dict[int, tuple[Decimal, Decimal, Decimal]]:
+    """Split a fund's closing value and net change among donors by cumulative gifts.
+
+    Returns donor_id -> (share fraction, allocated change, value). Rounding remainders
+    go to the largest donor so the donors add up to the fund.
+    """
+    total = sum(gifts_by_donor.values(), ZERO)
+    if total <= 0:
+        return {}
+    donors = sorted(gifts_by_donor)
+    out = {d: [gifts_by_donor[d] / total, ZERO, ZERO] for d in donors}
+    for d in donors:
+        out[d][1] = _cents(gain * out[d][0])
+        out[d][2] = _cents(fund_value * out[d][0])
+    biggest = max(donors, key=lambda d: (gifts_by_donor[d], -d))
+    out[biggest][1] += gain - sum(v[1] for v in out.values())
+    out[biggest][2] += fund_value - sum(v[2] for v in out.values())
+    return {d: tuple(v) for d, v in out.items()}

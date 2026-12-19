@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% from "_pool.html" import summary, funds_table %}
+{% block title %}{{ pool.name }} · {{ val.period_end }}{% endblock %}
+{% block body %}
+<div class="head"><div><h1>{{ pool.name }} · {{ val.period_end }}</h1><div class="sub">{{ VALUATION_FREQ[val.frequency] }} valuation{% if prior %} for the period after {{ prior.period_end }}{% endif %}{% if val.notes %} · {{ val.notes }}{% endif %}</div></div>
+  <div class="actions"><a class="btn ghost" href="/pools/{{ pool.id }}">Back to pool</a>{% if is_latest %}<form method="post" action="/pools/{{ pool.id }}/valuations/{{ val.id }}/delete"><button class="btn ghost">Delete valuation</button></form>{% endif %}</div></div>
+<div class="panel"><h2>Valuation summary</h2>{{ summary(summary_, pool.unitized) }}</div>
+<div class="panel"><h2>Allocated to funds</h2><div class="wide">{{ funds_table(allocs, pool.unitized) }}</div></div>
+<div class="panel"><h2>Allocated to donors</h2>
+<p class="muted">Within each fund, a donor's share follows their total gifts to that fund up to {{ val.period_end }}.</p>
+{% if donor_rows %}<table><tr><th>Fund</th><th>Donor</th><th class="num">Share of fund</th><th class="num">Net change</th><th class="num">Value</th></tr>
+{% for d in donor_rows %}<tr><td>{{ d.fund }}</td><td><a href="/donors/{{ d.donor_id }}">{{ d.donor }}</a></td><td class="num">{{ d.share|pct }}</td><td class="num">{{ d.gain|signed }}</td><td class="num">{{ d.value|money }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No gifts to these funds yet.</p>{% endif %}</div>
+{% endblock %}

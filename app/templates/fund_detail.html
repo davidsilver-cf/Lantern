@@ -7,7 +7,8 @@
 <div class="panel"><h2>Fund details</h2><dl class="facts">
   <dt>Restriction</dt><dd>{{ RESTRICTIONS[fund.restriction] }}</dd>
   <dt>Spend policy</dt><dd>{{ fund.spend_rate|pct }} of {{ SPEND_BASES[fund.spend_basis]|lower }}</dd>
-  <dt>Investment pool</dt><dd>{{ fund.pool or "None" }}</dd>
+  <dt>Investment pool</dt><dd>{% if fund.pool_id %}<a href="/pools/{{ fund.pool_id }}">{{ fund.pool }}</a>{% else %}None{% endif %}</dd>
+  <dt>Value in pool</dt><dd>{% if value %}{{ value.closing_balance|money }} ({{ value.ownership|pct }} of the pool) at {{ value.period_end }}{% else %}<span class="muted">Not valued yet</span>{% endif %}</dd>
   <dt>Operating fund</dt><dd>{{ "Yes" if fund.is_operating else "No" }}</dd>
   <dt>Campfire tag</dt><dd>{% if fund.campfire_tag_id %}Endowment Fund tag {{ fund.campfire_tag_id }}{% else %}<span class="badge">Not linked</span>{% endif %}</dd>
 </dl></div>
