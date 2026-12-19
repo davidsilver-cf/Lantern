@@ -143,3 +143,4 @@ table.acct-table { table-layout: fixed; width: 100%; }
 table.acct-table input { width: 100%; box-sizing: border-box; min-width: 0; }
 table.acct-table td { vertical-align: top; }
 table.acct-table td { white-space: normal; overflow-wrap: anywhere; }
+details.setup summary { cursor: pointer; }
