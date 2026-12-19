@@ -321,3 +321,10 @@ CREATE TABLE IF NOT EXISTS distribution_pool (
     amount           NUMERIC(14,2) NOT NULL,
     PRIMARY KEY (distribution_id, pool_id)
 );
+
+-- Demo data (Dave, 2026-12-19): rows made by "Load demo data" are marked so
+-- "Clear demo data" removes only them. Demo rows never post to Campfire.
+ALTER TABLE donor ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE gift ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE distribution ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT FALSE;

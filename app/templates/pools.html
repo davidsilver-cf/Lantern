@@ -2,13 +2,15 @@
 {% block title %}Pools{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Investment pools</h1><div class="sub">Each period's valuation, unrealized gain/loss and fees are allocated to the funds in the pool by shares or ownership %, and on to donors</div></div></div>
+{% if demo_done == "loaded" %}<div class="callout saved">Demo data loaded into {{ demo_pool }}. Nothing was sent to Campfire.</div>{% elif demo_done == "cleared" %}<div class="callout saved">Demo data cleared.</div>{% endif %}
+{% if demo_error %}<p class="error">{{ demo_error }}</p>{% endif %}
 <div class="grid cols-4" style="margin-bottom:18px">
   <div class="stat"><div class="label">Total pooled value</div><div class="value">{{ total|money }}</div><div class="note">At each pool's latest valuation</div></div>
 </div>
 <div class="panel"><table>
 <tr><th>Pool</th><th>Fund manager</th><th>Category</th><th>Method</th><th class="num">Funds</th><th>Last valued</th><th class="num">Valuation</th><th class="num">NAV/share</th><th class="num">Last period net</th></tr>
 {% for p in pools %}<tr>
-  <td><a href="/pools/{{ p.id }}">{{ p.name }}</a></td>
+  <td><a href="/pools/{{ p.id }}">{{ p.name }}</a>{% if demo.loaded and p.name == demo_pool %} <span class="badge warn">Demo data</span>{% endif %}</td>
   <td>{{ p.manager_name or "" }}</td>
   <td>{{ p.category or "" }}</td>
   <td>{% if p.unitized %}<span class="badge accent">Unitized</span>{% else %}<span class="badge">Ownership %</span>{% endif %}</td>
@@ -19,4 +21,10 @@
   <td class="num">{% if p.period_end %}{{ p.gain|signed }}{% endif %}</td>
 </tr>{% endfor %}
 </table></div>
+<div class="panel"><h2>Demo data</h2>
+{% if demo.loaded %}<p>{{ demo_pool }} holds demo data: {{ demo.donors }} donors, {{ demo.gifts }} gifts, {{ demo.distributions }} distributions and {{ demo.valuations }} monthly valuations. Demo valuations can't be posted to Campfire.</p>
+<form method="post" action="/demo/clear" style="margin-top:12px"><button class="btn ghost">Clear demo data</button></form>
+{% else %}<p>Fill {{ demo_pool }} with a made-up endowment to try the charts: five funds invested in the Vanguard LifeStrategy 60/40 Fund (VSMGX), with gifts, July spending distributions and a valuation for every month since January 2022 that follows VSMGX's actual monthly returns, plus dividends, capital gains and fees. Nothing is sent to Campfire, and Clear demo data removes only these rows.</p>
+<form method="post" action="/demo/load" style="margin-top:12px"><button class="btn">Load demo data</button></form>{% endif %}
+</div>
 {% endblock %}
