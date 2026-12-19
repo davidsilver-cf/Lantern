@@ -257,6 +257,7 @@ def fund_detail(request: Request, fund_id: int):
             FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
             WHERE a.fund_id = %s ORDER BY v.period_end
         """, (fund_id,))
+        tx = transactions(conn, fund_ids=[fund_id])
     s = charts.SERIES
     labels = [period_label(p["period_end"], p["frequency"]) for p in periods]
     by_donor: dict[int, dict] = {}
@@ -293,7 +294,8 @@ def fund_detail(request: Request, fund_id: int):
     }
     return render(request, "fund_detail.html", nav="funds", fund=fund, gifts=gifts,
                   dists=dists, pledges=open_pledges, value=value[0] if value else None,
-                  periods=periods, charts=fund_charts, donors=donors, stats=stats)
+                  periods=periods, charts=fund_charts, donors=donors, stats=stats,
+                  tx=tx, tx_scope="fund")
 
 
 @staff.get("/funds/{fund_id}/edit", response_class=HTMLResponse)
@@ -683,6 +685,56 @@ def pools(request: Request):
     return render(request, "pools.html", nav="pools", pools=items, total=total)
 
 
+def transactions(conn, fund_ids: list[int] | None = None, pool_id: int | None = None) -> dict:
+    """Donations, contributions to pools and allocations of pool results, for a fund or a pool.
+
+    For a pool, contributions and allocations come from that pool's valuations, and donations are
+    gifts to the funds now in the pool. For a fund, everything is that fund's.
+    """
+    fund_ids = fund_ids or []
+    donations = rows(conn, """
+        SELECT g.id, g.gift_date, g.amount, g.method, g.receipt_number, g.campfire_je_id,
+               d.id AS donor_id, d.name AS donor, f.id AS fund_id, f.number || ' ' || f.name AS fund
+        FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+        WHERE g.fund_id = ANY(%s) ORDER BY g.gift_date DESC, g.id DESC
+    """, (fund_ids,))
+    where, params = ("v.pool_id = %s", (pool_id,)) if pool_id else ("a.fund_id = ANY(%s)", (fund_ids,))
+    allocs = rows(conn, f"""
+        SELECT v.id AS valuation_id, v.pool_id, p.name AS pool, p.unitized, v.period_end, v.unit_value_begin,
+               v.unit_value, v.campfire_je_id, f.id AS fund_id, f.number || ' ' || f.name AS fund,
+               a.opening_balance, a.contributions, a.distributions, a.income, a.realized_gl, a.unrealized_gl,
+               a.management_fee, a.other_fees, a.gain, a.units_new, a.units, a.ownership, a.closing_balance
+        FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
+        JOIN pool p ON p.id = v.pool_id JOIN fund f ON f.id = a.fund_id
+        WHERE {where} ORDER BY v.period_end DESC, f.number
+    """, params)
+    contributions = [a for a in allocs if a["contributions"] or a["distributions"]]
+    ledger = []
+    for g in donations:
+        ledger.append({"date": g["gift_date"], "kind": "Donation", "fund": g["fund"], "fund_id": g["fund_id"],
+                       "detail": f'{g["donor"]} · {METHODS[g["method"]].lower()} · receipt {g["receipt_number"]}',
+                       "amount": g["amount"]})
+    for a in contributions:
+        pool_link = (a["pool_id"], a["valuation_id"])
+        if a["contributions"]:
+            detail = f'Into {a["pool"]}' + (f' · {units_fmt(a["units_new"])} shares at ${a["unit_value_begin"]:,.4f}'
+                                              if a["unitized"] and a["units_new"] else "")
+            ledger.append({"date": a["period_end"], "kind": "Contribution", "fund": a["fund"], "fund_id": a["fund_id"],
+                           "detail": detail, "amount": a["contributions"], "valuation": pool_link})
+        if a["distributions"]:
+            ledger.append({"date": a["period_end"], "kind": "Withdrawal", "fund": a["fund"], "fund_id": a["fund_id"],
+                           "detail": f'Out of {a["pool"]} for distributions', "amount": -a["distributions"],
+                           "valuation": pool_link})
+    for a in allocs:
+        ledger.append({"date": a["period_end"], "kind": "Allocation", "fund": a["fund"], "fund_id": a["fund_id"],
+                       "detail": f'{a["pool"]} result at {a["ownership"] * 100:.2f}% ownership',
+                       "amount": a["gain"], "valuation": (a["pool_id"], a["valuation_id"])})
+    order = {"Donation": 0, "Contribution": 1, "Withdrawal": 2, "Allocation": 3}
+    # Newest first; within a day the result comes after the money that moved in, so it lists above it.
+    ledger.sort(key=lambda t: (t["date"], order[t["kind"]]), reverse=True)
+    return {"all": ledger, "donations": donations, "contributions": contributions, "allocations": allocs}
+
+
 def period_label(d: date, frequency: str = "quarterly") -> str:
     return f"Q{(d.month - 1) // 3 + 1} {d.year % 100:02d}" if frequency == "quarterly" and d.month % 3 == 0 \
         else d.strftime("%b %y")
@@ -740,7 +792,8 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
                   history=history, latest=latest, holdings=holdings, funds_in=funds_in, form=form,
                   preview=preview, error=error, names=fund_names(conn), imported=imported,
                   import_error=import_error, claude_reader=stmt.claude_available(),
-                  charts=pool_charts(pool, history, holdings) if history else None)
+                  charts=pool_charts(pool, history, holdings) if history else None,
+                  tx=transactions(conn, fund_ids=[f["id"] for f in funds_in], pool_id=pool_id), tx_scope="pool")
 
 
 @staff.get("/pools/{pool_id}", response_class=HTMLResponse)

@@ -97,3 +97,19 @@ details.tableview summary { cursor: pointer; color: var(--muted); font-size: 12p
 .stat .value.hero { font-size: 30px; font-variant-numeric: normal; }
 .stat .delta.up { color: #006c10; font-size: 12px; font-weight: 600; }
 .stat .delta.down { color: #b91c1c; font-size: 12px; font-weight: 600; }
+
+/* Transactions subtabs: radio inputs drive the tabs, so they work without JavaScript. */
+.tx > input[type=radio] { position: absolute; opacity: 0; pointer-events: none; }
+.tx .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.tx .tabs label { padding: 8px 12px; cursor: pointer; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tx .tabs label:hover { color: var(--ink); }
+.tx .tabs .count { font-weight: 500; font-size: 12px; background: #efeee9; border-radius: 999px; padding: 0 7px; margin-left: 4px; }
+.tx .tabpane { display: none; }
+#tx-all:checked ~ #pane-all, #tx-don:checked ~ #pane-don, #tx-con:checked ~ #pane-con, #tx-alc:checked ~ #pane-alc { display: block; }
+#tx-all:checked ~ .tabs label[for=tx-all], #tx-don:checked ~ .tabs label[for=tx-don],
+#tx-con:checked ~ .tabs label[for=tx-con], #tx-alc:checked ~ .tabs label[for=tx-alc] { color: var(--ink); border-bottom-color: var(--accent); }
+#tx-all:focus-visible ~ .tabs label[for=tx-all], #tx-don:focus-visible ~ .tabs label[for=tx-don],
+#tx-con:focus-visible ~ .tabs label[for=tx-con], #tx-alc:focus-visible ~ .tabs label[for=tx-alc] { outline: 2px solid var(--accent); outline-offset: 2px; }
+tr.total td { font-weight: 600; border-top: 1px solid var(--line); }
+.tx .tabs label { display: inline-flex; flex-direction: row; align-items: center; gap: 0; font-size: 14px; }
+.tx .tabs .count { display: inline-block; width: auto; }
