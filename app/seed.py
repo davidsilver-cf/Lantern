@@ -27,7 +27,7 @@ ACTIVITY_TAGS = [
     ("realized_gl", "Realized G/L", 1489176),
     ("unrealized_gl", "Unrealized G/L", 1489177),
     ("management_fee", "Management Fee", 1489178),
-    ("other_fees", "Other Fees", None),  # no tag in Campfire yet
+    ("other_fees", "Other Fees", 1492626),
 ]
 
 # Settings that come from the connected Campfire workspace (DS - Lantern).
@@ -101,7 +101,8 @@ def seed(conn) -> None:
     for process, name, tag_id in ACTIVITY_TAGS:
         conn.execute(
             "INSERT INTO activity_tag (process, name, campfire_tag_id) VALUES (%s, %s, %s) "
-            "ON CONFLICT (process) DO NOTHING",
+            "ON CONFLICT (process) DO UPDATE SET campfire_tag_id = EXCLUDED.campfire_tag_id"
+            " WHERE activity_tag.campfire_tag_id IS NULL",
             (process, name, tag_id),
         )
     for key, value in CAMPFIRE_SETTINGS.items():
