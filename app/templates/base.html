@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Lantern{% endblock %} · Lantern</title>
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
@@ -22,6 +23,11 @@
     <div class="grow"></div>
     <a href="/setup/accounts" class="{{ 'on' if nav == 'accounts' }}">Account setup</a>
     <a href="/settings" class="{{ 'on' if nav == 'settings' }}">Campfire connection</a>
+    <div class="theme-switch" role="group" aria-label="Theme" hidden>
+      <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+      <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      <button type="button" data-theme-choice="auto" aria-pressed="false">Auto</button>
+    </div>
     <form method="post" action="/logout"><button>Sign out</button></form>
   </nav>
   <main>{% block body %}{% endblock %}</main>

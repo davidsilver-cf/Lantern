@@ -3,7 +3,7 @@
 {% block body %}
 <div class="head"><div><h1>Account setup</h1><div class="sub">The Campfire GL account each kind of posting goes to</div></div>
   <a class="btn ghost" href="/setup/accounts.csv">Download for Campfire (CSV)</a></div>
-{% if saved %}<div class="callout" style="background:var(--ok-soft);border-color:#bfe3c8;color:var(--ok)">Saved.</div>{% endif %}
+{% if saved %}<div class="callout saved">Saved.</div>{% endif %}
 <div class="callout">These accounts need to exist in your Campfire chart of accounts before Lantern can post. Add the new ones in Campfire (the CSV lists them), and leave the number blank for an account you already have. Once Lantern is connected, each account will be matched by number.</div>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post">
@@ -11,7 +11,7 @@
 <tr><th>Role</th><th>What posts here</th><th>Type</th><th style="width:120px">Number</th><th style="width:330px">Account name</th><th>Campfire</th></tr>
 {% set ns = namespace(section=None) %}
 {% for r in roles %}
-{% if r.section != ns.section %}{% set ns.section = r.section %}<tr><td colspan="6" style="background:#faf9f6;font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)">{{ r.section }}</td></tr>{% endif %}
+{% if r.section != ns.section %}{% set ns.section = r.section %}<tr class="section-row"><td colspan="6">{{ r.section }}</td></tr>{% endif %}
 <tr>
   <td><b>{{ r.label }}</b></td>
   <td class="muted">{{ r.description }}</td>
