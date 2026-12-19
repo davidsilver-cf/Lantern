@@ -70,3 +70,30 @@ table.summary tr.total td { font-weight: 700; color: var(--ink); border-top: 2px
 .wide { overflow-x: auto; }
 .wide table th, .wide table td { padding: 8px 6px; font-size: 13px; }
 .wide table th { font-size: 11px; }
+
+/* Charts (see app/charts.py) */
+figure.chart { margin: 0; position: relative; }
+figure.chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+figure.chart .tick { font-size: 11px; fill: #666666; font-variant-numeric: tabular-nums; }
+figure.chart .end { font-size: 12px; fill: #191919; font-weight: 600; }
+figure.chart .hit { cursor: crosshair; outline: none; }
+figure.chart .hit.bar.on { fill: rgba(25,25,25,.04); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: #666666; margin-bottom: 8px; }
+.legend .item { display: inline-flex; align-items: center; gap: 6px; }
+.key { display: inline-block; }
+.key.box { width: 10px; height: 10px; border-radius: 2px; }
+.key.line { width: 12px; height: 2px; border-radius: 1px; }
+.tip { position: absolute; z-index: 5; pointer-events: none; background: #fff; border: 1px solid rgba(11,11,11,.10); border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.08); padding: 8px 10px; font-size: 12px; min-width: 150px; }
+.tip .tt { color: #666666; margin-bottom: 4px; }
+.tip .tr { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tip .tr strong { font-variant-numeric: tabular-nums; color: #191919; }
+.tip .tn { color: #666666; }
+.segbar { display: flex; gap: 2px; height: 28px; margin-top: 4px; }
+.segbar .seg { border-radius: 4px; min-width: 2px; display: flex; align-items: center; padding-left: 8px; font-size: 12px; font-weight: 600; overflow: visible; cursor: default; outline: none; }
+.segbar .seg.on, .segbar .seg:focus { filter: brightness(1.08); }
+.cols-3-1 { grid-template-columns: 2fr 1fr; }
+.panel .chart-sub { color: var(--muted); font-size: 12px; margin: -6px 0 10px; }
+details.tableview summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 10px; }
+.stat .value.hero { font-size: 30px; font-variant-numeric: normal; }
+.stat .delta.up { color: #006c10; font-size: 12px; font-weight: 600; }
+.stat .delta.down { color: #b91c1c; font-size: 12px; font-weight: 600; }

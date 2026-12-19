@@ -1,0 +1,1 @@
+<table style="margin-top:12px">{% for d in donors %}<tr><td><span class="key box" style="background:{{ d.color }};margin-right:8px"></span>{% if d.donor_id %}<a href="/donors/{{ d.donor_id }}">{{ d.donor }}</a>{% else %}{{ d.donor }}{% endif %}</td><td class="num">{{ d.amount|money }}</td><td class="num">{{ d.share|pct }}</td></tr>{% endfor %}</table>

@@ -2,12 +2,27 @@
 {% block title %}{{ pool.name }}{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ pool.name }}</h1><div class="sub">{% if pool.unitized %}Unitized: contributions buy new shares at the beginning NAV per share, and each fund owns its shares over total shares{% else %}Ownership %: each fund owns its balance over the pool total{% endif %}</div></div></div>
-{% if latest %}<div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Ending valuation</div><div class="value">{{ latest.market_value|money }}</div><div class="note">at {{ latest.period_end }}</div></div>
-  <div class="stat"><div class="label">Last period net</div><div class="value">{{ latest.gain|signed }}</div><div class="note">{{ VALUATION_FREQ[latest.frequency] }} valuation</div></div>
+{% if latest %}{% set prev = history[1] if history|length > 1 else none %}{% set invested = history|sum(attribute='net_flows') %}
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat"><div class="label">Ending valuation</div><div class="value hero">{{ latest.market_value|money }}</div>
+    <div class="note">at {{ latest.period_end }}{% if prev and prev.market_value %} · {% set ch = (latest.market_value - prev.market_value) / prev.market_value %}<span class="delta {{ 'up' if ch >= 0 else 'down' }}">{{ '▲' if ch >= 0 else '▼' }} {{ ch|pct }}</span> vs prior{% endif %}</div></div>
+  <div class="stat"><div class="label">Last period return</div>{% set base = latest.opening_value + latest.net_flows %}<div class="value">{% if base > 0 %}{{ (latest.gain / base)|pct }}{% else %}—{% endif %}</div><div class="note">{{ latest.gain|signed }} net of fees · {{ VALUATION_FREQ[latest.frequency]|lower }}</div></div>
   {% if pool.unitized %}<div class="stat"><div class="label">NAV per share</div><div class="value">${{ "%.4f"|format(latest.unit_value or 0) }}</div><div class="note">{{ latest.total_units|units }} shares</div></div>{% endif %}
-  <div class="stat"><div class="label">Funds</div><div class="value">{{ holdings|length }}</div><div class="note">holding a share</div></div>
-</div>{% endif %}
+  <div class="stat"><div class="label">Growth over contributions</div><div class="value">{{ (latest.market_value - invested)|signed }}</div><div class="note">on {{ invested|money }} contributed, net</div></div>
+  {% if not pool.unitized %}<div class="stat"><div class="label">Funds</div><div class="value">{{ holdings|length }}</div><div class="note">holding a share</div></div>{% endif %}
+</div>
+<div class="grid cols-3-1">
+  <div class="panel"><h2>Value over time</h2><p class="chart-sub">Ending valuation each period against the money contributed, net of distributions</p>{{ charts.value }}</div>
+  <div class="panel"><h2>Who owns the pool</h2><p class="chart-sub">Each fund's share of the ending valuation at {{ latest.period_end }}</p>{{ charts.mix }}
+    <table style="margin-top:12px">{% for h in charts.mix_rows %}<tr><td><span class="key box" style="background:{{ h.color }};margin-right:8px"></span><a href="/funds/{{ h.fund_id }}">{{ h.fund }}</a></td><td class="num">{{ h.closing_balance|money }}</td><td class="num">{{ h.ownership|pct }}</td></tr>{% endfor %}</table></div>
+</div>
+<div class="grid cols-2">
+  <div class="panel"><h2>What changed the value</h2><p class="chart-sub">Contributions, income and gains above the line; fees and losses below</p>{{ charts.change }}</div>
+  {% if pool.unitized %}<div class="panel"><h2>NAV per share</h2><p class="chart-sub">Share value at each period end; new money buys shares at the beginning NAV</p>{{ charts.nav }}</div>
+  {% else %}<div class="panel"><h2>Return by period</h2><p class="chart-sub">Net change over beginning value plus contributions</p>{{ charts.returns }}</div>{% endif %}
+</div>
+<p class="muted" style="margin:-6px 0 18px;font-size:12px">The valuation history table at the bottom of the page has every number in these charts.</p>
+{% endif %}
 
 <div class="panel"><h2>Import a statement</h2>
 <p class="muted">Upload the custodian or manager statement PDF. Lantern reads the period and the valuation fields into the form below for you to check. Nothing is saved until you press Save valuation.</p>

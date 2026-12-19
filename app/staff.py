@@ -19,6 +19,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from . import pledges as pledge_math
+from . import charts
 from . import pools as pool_math
 from . import statements as stmt
 
@@ -248,8 +249,51 @@ def fund_detail(request: Request, fund_id: int):
             JOIN pool_valuation v ON v.id = a.valuation_id
             WHERE a.fund_id = %s ORDER BY v.period_end DESC LIMIT 1
         """, (fund_id,))
+        periods = rows(conn, """
+            SELECT v.period_end, v.frequency, a.opening_balance, a.contributions, a.distributions, a.gain,
+                   a.closing_balance, a.ownership,
+                   (SELECT coalesce(sum(g.amount), 0) FROM gift g WHERE g.fund_id = a.fund_id
+                    AND g.gift_date <= v.period_end) AS gifts_to_date
+            FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
+            WHERE a.fund_id = %s ORDER BY v.period_end
+        """, (fund_id,))
+    s = charts.SERIES
+    labels = [period_label(p["period_end"], p["frequency"]) for p in periods]
+    by_donor: dict[int, dict] = {}
+    for g in gifts:
+        d = by_donor.setdefault(g["donor_id"], {"donor_id": g["donor_id"], "donor": g["donor"], "amount": Decimal(0), "gifts": 0})
+        d["amount"] += g["amount"]
+        d["gifts"] += 1
+    donors = sorted(by_donor.values(), key=lambda d: -d["amount"])
+    if len(donors) > 8:  # fold the tail so no color is reused
+        tail = donors[7:]
+        donors = donors[:7] + [{"donor_id": None, "donor": f"{len(tail)} other donors",
+                                "amount": sum(d["amount"] for d in tail), "gifts": sum(d["gifts"] for d in tail)}]
+    total_gifts = sum((g["amount"] for g in gifts), Decimal(0))
+    for i, d in enumerate(donors):
+        d["color"] = s[i]
+        d["share"] = d["amount"] / total_gifts if total_gifts else Decimal(0)
+    fund_charts = {
+        "value": charts.line_chart(labels, [
+            charts.Series("Value in pool", s[0], [p["closing_balance"] for p in periods]),
+            charts.Series("Gifts to date", s[1], [p["gifts_to_date"] for p in periods]),
+        ], "Fund value over time", w=860, h=300) if periods else None,
+        "change": charts.stacked_columns(labels, [
+            charts.Series("Gifts", s[0], [p["contributions"] for p in periods]),
+            charts.Series("Investment return", s[1], [p["gain"] for p in periods]),
+            charts.Series("Distributions", s[2], [-p["distributions"] for p in periods]),
+        ], "What changed the fund's value each period", total_name="Change in value", w=1280, h=260) if periods else None,
+        "donors": charts.segmented_bar([(d["donor"], d["amount"]) for d in donors], "Gifts by donor", legend=False),
+    }
+    stats = {
+        "total_gifts": total_gifts,
+        "growth": sum((p["gain"] for p in periods), Decimal(0)),
+        "pledged": sum((p["total_amount"] for p in open_pledges), Decimal(0)),
+        "spend": (value[0]["closing_balance"] * fund["spend_rate"]) if value else None,
+    }
     return render(request, "fund_detail.html", nav="funds", fund=fund, gifts=gifts,
-                  dists=dists, pledges=open_pledges, value=value[0] if value else None)
+                  dists=dists, pledges=open_pledges, value=value[0] if value else None,
+                  periods=periods, charts=fund_charts, donors=donors, stats=stats)
 
 
 @staff.get("/funds/{fund_id}/edit", response_class=HTMLResponse)
@@ -639,6 +683,47 @@ def pools(request: Request):
     return render(request, "pools.html", nav="pools", pools=items, total=total)
 
 
+def period_label(d: date, frequency: str = "quarterly") -> str:
+    return f"Q{(d.month - 1) // 3 + 1} {d.year % 100:02d}" if frequency == "quarterly" and d.month % 3 == 0 \
+        else d.strftime("%b %y")
+
+
+def pool_charts(pool: dict, history: list[dict], holdings: list[dict]) -> dict:
+    """Charts for a pool page. history is newest first; holdings is the latest allocation."""
+    hist = list(reversed(history))
+    labels = [period_label(v["period_end"], v["frequency"]) for v in hist]
+    invested, running = [], Decimal(0)
+    for v in hist:
+        running += v["net_flows"]
+        invested.append(running)
+    s = charts.SERIES
+    mix = sorted((h for h in holdings if h["closing_balance"] > 0), key=lambda h: h["fund"])[:8]
+    out = {
+        "value": charts.line_chart(labels, [
+            charts.Series("Ending valuation", s[0], [v["market_value"] for v in hist]),
+            charts.Series("Net contributions to date", s[1], invested),
+        ], f'{pool["name"]} value over time', w=860, h=300),
+        "change": charts.stacked_columns(labels, [
+            charts.Series("Contributions", s[0], [v["net_flows"] for v in hist]),
+            charts.Series("Income", s[1], [v["income"] for v in hist]),
+            charts.Series("Realized G/L", s[2], [v["realized_gl"] for v in hist]),
+            charts.Series("Unrealized G/L", s[3], [v["unrealized_gl"] for v in hist]),
+            charts.Series("Fees", s[4], [-(v["management_fee"] + v["other_fees"]) for v in hist]),
+        ], "What changed the pool's value each period", total_name="Change in value"),
+        # The table under the bar names each fund beside its color, so the bar needs no separate legend.
+        "mix": charts.segmented_bar([(h["fund"], h["closing_balance"]) for h in mix], "Fund ownership", legend=False),
+        "mix_rows": [dict(h, color=s[i]) for i, h in enumerate(mix)],
+    }
+    if pool["unitized"]:
+        out["nav"] = charts.line_chart(labels, [charts.Series("NAV per share", s[0], [v["unit_value"] for v in hist])],
+                                       "NAV per share", per_share=True)
+    else:
+        returns = [(v["gain"] / (v["opening_value"] + v["net_flows"])) if (v["opening_value"] + v["net_flows"]) > 0
+                   else Decimal(0) for v in hist]
+        out["returns"] = charts.bar_columns(labels, returns, "Return for the period", pct=True)
+    return out
+
+
 def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, error=None, status_code=200,
               imported=None, import_error=None):
     pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
@@ -654,7 +739,8 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
     return render(request, "pool_detail.html", status_code=status_code, nav="pools", pool=pool,
                   history=history, latest=latest, holdings=holdings, funds_in=funds_in, form=form,
                   preview=preview, error=error, names=fund_names(conn), imported=imported,
-                  import_error=import_error, claude_reader=stmt.claude_available())
+                  import_error=import_error, claude_reader=stmt.claude_available(),
+                  charts=pool_charts(pool, history, holdings) if history else None)
 
 
 @staff.get("/pools/{pool_id}", response_class=HTMLResponse)
