@@ -157,3 +157,17 @@ CREATE TABLE IF NOT EXISTS pool_allocation (
     closing_balance  NUMERIC(16,2) NOT NULL,
     UNIQUE (valuation_id, fund_id)
 );
+
+-- Account setup: which Campfire GL account each kind of posting uses.
+CREATE TABLE IF NOT EXISTS account_role (
+    role                 TEXT PRIMARY KEY,
+    sort                 INTEGER NOT NULL,
+    section              TEXT NOT NULL,
+    label                TEXT NOT NULL,
+    description          TEXT NOT NULL,
+    account_type         TEXT NOT NULL,
+    number               TEXT,
+    name                 TEXT,
+    campfire_account_id  BIGINT,
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);

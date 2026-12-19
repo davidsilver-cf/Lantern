@@ -745,6 +745,70 @@ def pool_valuation_delete(request: Request, pool_id: int, vid: int):
     return RedirectResponse(f"/pools/{pool_id}", status_code=303)
 
 
+# ---------- account setup ----------
+
+NET_ASSET_ROLE = {"permanent": "na_perpetual", "temporary": "na_temporary", "board": "na_without",
+                  "pass_through": "daf_payable"}
+
+
+def account_page(request: Request, conn, error=None, saved=False, status_code=200, overrides=None):
+    roles = rows(conn, "SELECT * FROM account_role ORDER BY sort")
+    if overrides:
+        for r in roles:
+            r["number"], r["name"] = overrides.get(r["role"], (r["number"], r["name"]))
+    by_role = {r["role"]: r for r in roles}
+    restrictions = [(RESTRICTIONS[k], by_role[v]) for k, v in NET_ASSET_ROLE.items()]
+    return render(request, "accounts.html", status_code=status_code, nav="accounts", roles=roles,
+                  restrictions=restrictions, error=error, saved=saved)
+
+
+@staff.get("/setup/accounts", response_class=HTMLResponse)
+def accounts(request: Request, saved: int = 0):
+    with db(request) as conn:
+        return account_page(request, conn, saved=bool(saved))
+
+
+@staff.post("/setup/accounts")
+async def accounts_save(request: Request):
+    form = await request.form()
+    with db(request) as conn:
+        roles = [r["role"] for r in rows(conn, "SELECT role FROM account_role ORDER BY sort")]
+        values = {r: (str(form.get(f"number_{r}", "")).strip(), str(form.get(f"name_{r}", "")).strip()) for r in roles}
+        numbers = [n for n, _ in values.values() if n]
+        error = None
+        if any(not n.isdigit() for n in numbers):
+            error = "Account numbers can only contain digits."
+        elif len(numbers) != len(set(numbers)):
+            error = "Two roles use the same account number. Each role needs its own account."
+        elif any(not name for _, name in values.values()):
+            error = "Every role needs an account name."
+        if error:
+            return account_page(request, conn, error=error, status_code=400, overrides=values)
+        for role, (number, name) in values.items():
+            conn.execute(
+                "UPDATE account_role SET number = %s, name = %s, updated_at = now() WHERE role = %s",
+                (number or None, name, role),
+            )
+    return RedirectResponse("/setup/accounts?saved=1", status_code=303)
+
+
+@staff.get("/setup/accounts.csv")
+def accounts_csv(request: Request):
+    import csv
+    import io
+    from fastapi.responses import Response
+
+    with db(request) as conn:
+        roles = rows(conn, "SELECT * FROM account_role WHERE number IS NOT NULL ORDER BY number")
+    buf = io.StringIO()
+    out = csv.writer(buf)
+    out.writerow(["Account number", "Account name", "Account type", "Used for"])
+    for r in roles:
+        out.writerow([r["number"], r["name"], r["account_type"], r["description"]])
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="lantern-accounts.csv"'})
+
+
 # ---------- Campfire connection ----------
 
 @staff.get("/settings", response_class=HTMLResponse)
