@@ -150,11 +150,11 @@ details.tableview summary { cursor: pointer; color: var(--muted); font-size: 12p
 .tx .tabs label:hover { color: var(--ink); }
 .tx .tabs .count { font-weight: 500; font-size: 12px; background: var(--chip); border-radius: 999px; padding: 0 7px; margin-left: 4px; }
 .tx .tabpane { display: none; }
-#tx-all:checked ~ #pane-all, #tx-don:checked ~ #pane-don, #tx-con:checked ~ #pane-con, #tx-alc:checked ~ #pane-alc { display: block; }
+#tx-all:checked ~ #pane-all, #tx-don:checked ~ #pane-don, #tx-con:checked ~ #pane-con, #tx-alc:checked ~ #pane-alc, #tx-spd:checked ~ #pane-spd { display: block; }
 #tx-all:checked ~ .tabs label[for=tx-all], #tx-don:checked ~ .tabs label[for=tx-don],
-#tx-con:checked ~ .tabs label[for=tx-con], #tx-alc:checked ~ .tabs label[for=tx-alc] { color: var(--ink); border-bottom-color: var(--accent); }
+#tx-con:checked ~ .tabs label[for=tx-con], #tx-alc:checked ~ .tabs label[for=tx-alc], #tx-spd:checked ~ .tabs label[for=tx-spd] { color: var(--ink); border-bottom-color: var(--accent); }
 #tx-all:focus-visible ~ .tabs label[for=tx-all], #tx-don:focus-visible ~ .tabs label[for=tx-don],
-#tx-con:focus-visible ~ .tabs label[for=tx-con], #tx-alc:focus-visible ~ .tabs label[for=tx-alc] { outline: 2px solid var(--accent); outline-offset: 2px; }
+#tx-con:focus-visible ~ .tabs label[for=tx-con], #tx-alc:focus-visible ~ .tabs label[for=tx-alc], #tx-spd:focus-visible ~ .tabs label[for=tx-spd] { outline: 2px solid var(--accent); outline-offset: 2px; }
 tr.total td { font-weight: 600; border-top: 1px solid var(--line); }
 .tx .tabs label { display: inline-flex; flex-direction: row; align-items: center; gap: 0; font-size: 14px; }
 .tx .tabs .count { display: inline-block; width: auto; }

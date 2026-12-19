@@ -2,12 +2,13 @@
 {% from "_posted.html" import posted %}
 {% set by_fund = tx_scope == "pool" %}
 <div class="panel tx"><h2>Transactions</h2>
-<input type="radio" name="txtab" id="tx-all" checked><input type="radio" name="txtab" id="tx-don"><input type="radio" name="txtab" id="tx-con"><input type="radio" name="txtab" id="tx-alc">
+<input type="radio" name="txtab" id="tx-all" checked><input type="radio" name="txtab" id="tx-don"><input type="radio" name="txtab" id="tx-con"><input type="radio" name="txtab" id="tx-alc">{% if tx_scope == "fund" and spend %}<input type="radio" name="txtab" id="tx-spd">{% endif %}
 <div class="tabs" role="tablist">
   <label for="tx-all">All <span class="count">{{ tx.all|length }}</span></label>
   <label for="tx-don">Donations <span class="count">{{ tx.donations|length }}</span></label>
   <label for="tx-con">Contributions <span class="count">{{ tx.contributions|length }}</span></label>
   <label for="tx-alc">Allocations (gains/losses) <span class="count">{{ tx.allocations|length }}</span></label>
+  {% if tx_scope == "fund" and spend %}<label for="tx-spd">Spending <span class="count">{{ spend.amount|money if spend.amount is not none else "—" }}</span></label>{% endif %}
 </div>
 
 <div class="tabpane" id="pane-all">
@@ -38,4 +39,8 @@
 {% for a in tx.allocations %}<tr><td><a href="/pools/{{ a.pool_id }}/valuations/{{ a.valuation_id }}">{{ a.period_end }}</a></td><td>{% if by_fund %}<a href="/funds/{{ a.fund_id }}">{{ a.fund }}</a>{% else %}<a href="/pools/{{ a.pool_id }}">{{ a.pool }}</a>{% endif %}</td><td class="num">{{ (a.result_share if a.result_share is not none else a.ownership)|pct }}</td><td class="num">{{ a.income|signed }}</td><td class="num">{{ a.realized_gl|signed }}</td><td class="num">{{ a.unrealized_gl|signed }}</td><td class="num">{{ (-a.management_fee)|signed }}</td><td class="num">{{ (-a.other_fees)|signed }}</td><td class="num"><strong>{{ a.gain|signed }}</strong></td><td class="num">{{ a.closing_balance|money }}</td><td>{{ posted(a.campfire_je_id) }}</td></tr>{% endfor %}
 <tr class="total"><td colspan="3">Total</td><td class="num">{{ tx.allocations|sum(attribute='income')|signed }}</td><td class="num">{{ tx.allocations|sum(attribute='realized_gl')|signed }}</td><td class="num">{{ tx.allocations|sum(attribute='unrealized_gl')|signed }}</td><td class="num">{{ (-(tx.allocations|sum(attribute='management_fee')))|signed }}</td><td class="num">{{ (-(tx.allocations|sum(attribute='other_fees')))|signed }}</td><td class="num"><strong>{{ tx.allocations|sum(attribute='gain')|signed }}</strong></td><td></td><td></td></tr></table></div>
 {% else %}<p class="muted">No valuations yet.</p>{% endif %}</div>
+{% if tx_scope == "fund" and spend %}
+<div class="tabpane" id="pane-spd">
+{% include "_spending.html" %}
+</div>{% endif %}
 </div>
