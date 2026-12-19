@@ -253,3 +253,14 @@ ALTER TABLE fund ADD COLUMN IF NOT EXISTS underwater_rule TEXT NOT NULL DEFAULT 
 ALTER TABLE fund ADD COLUMN IF NOT EXISTS underwater_rate NUMERIC(6,4);
 ALTER TABLE fund ADD COLUMN IF NOT EXISTS admin_fee_rate NUMERIC(6,4) NOT NULL DEFAULT 0;
 ALTER TABLE fund ADD COLUMN IF NOT EXISTS admin_fee_mode TEXT NOT NULL DEFAULT 'included';
+
+-- Per-pool GL accounts (Dave, 2026-12-19). A pool can post its investments, income,
+-- gains/losses and fees to its own accounts; a role left out uses the setup page default.
+CREATE TABLE IF NOT EXISTS pool_account (
+    pool_id     INTEGER NOT NULL REFERENCES pool(id) ON DELETE CASCADE,
+    role        TEXT NOT NULL REFERENCES account_role(role),
+    number      TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (pool_id, role)
+);

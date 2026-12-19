@@ -139,3 +139,7 @@ details.adb { border-top: 1px solid var(--line, #e8e4da); padding: 10px 0; }
 details.adb summary { cursor: pointer; }
 details.adb table { margin-top: 8px; }
 .callout.ok { background: var(--surface-2, #f6f4ee); border-color: var(--line, #e8e4da); color: inherit; }
+table.acct-table { table-layout: fixed; width: 100%; }
+table.acct-table input { width: 100%; box-sizing: border-box; min-width: 0; }
+table.acct-table td { vertical-align: top; }
+table.acct-table td { white-space: normal; overflow-wrap: anywhere; }

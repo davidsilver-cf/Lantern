@@ -906,7 +906,8 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
                   preview_end=parse_date(form["period_end"], "Period end") if preview else None,
                   import_error=import_error, claude_reader=stmt.claude_available(),
                   charts=pool_charts(pool, history, holdings) if history else None,
-                  tx=transactions(conn, fund_ids=[f["id"] for f in funds_in], pool_id=pool_id), tx_scope="pool")
+                  tx=transactions(conn, fund_ids=[f["id"] for f in funds_in], pool_id=pool_id), tx_scope="pool",
+                  accounts=pool_accounts(conn, pool_id))
 
 
 @staff.get("/pools/{pool_id}", response_class=HTMLResponse)
@@ -932,12 +933,65 @@ def vendor_options(conn) -> tuple[list[dict], dict | None]:
     return vendors, synced if synced["n"] else None
 
 
+POOL_ACCOUNT_ROLES = ["investments", "investment_income", "realized_gl", "unrealized_gl", "mgmt_fees", "other_fees"]
+
+
+def pool_accounts(conn, pool_id: int) -> list[dict]:
+    """The account each pool posting role uses: the pool's own, or the setup page default."""
+    defaults = {r["role"]: r for r in rows(conn, "SELECT * FROM account_role WHERE role = ANY(%s)",
+                                            (POOL_ACCOUNT_ROLES,))}
+    own = {r["role"]: r for r in rows(conn, "SELECT * FROM pool_account WHERE pool_id = %s", (pool_id,))}
+    out = []
+    for role in POOL_ACCOUNT_ROLES:
+        d = defaults.get(role)
+        if not d:
+            continue
+        o = own.get(role)
+        out.append({"role": role, "label": d["label"], "description": d["description"],
+                    "account_type": d["account_type"], "default_number": d["number"], "default_name": d["name"],
+                    "number": o["number"] if o else d["number"], "name": o["name"] if o else d["name"],
+                    "override": bool(o), "own_number": o["number"] if o else "", "own_name": o["name"] if o else ""})
+    return out
+
+
+def parse_pool_accounts(form: dict, conn, pool_id: int) -> dict[str, tuple[str, str]]:
+    """role -> (number, name) for the overrides entered. Both blank = use the default."""
+    out = {}
+    taken = {r["number"]: r for r in rows(conn, "SELECT number, label, role FROM account_role "
+                                                "WHERE number IS NOT NULL AND number <> ''")}
+    labels = {r["role"]: r["label"] for r in rows(conn, "SELECT role, label FROM account_role")}
+    for role in POOL_ACCOUNT_ROLES:
+        number = form.get(f"acct_number_{role}", "").strip()
+        name = form.get(f"acct_name_{role}", "").strip()
+        if not number and not name:
+            continue
+        if not number or not number.isdigit():
+            raise ValueError(f"{labels.get(role, role)}: enter the account number (digits only), or clear both fields "
+                             "to use the default")
+        if not name:
+            raise ValueError(f"{labels.get(role, role)}: enter the account name, or clear both fields to use the default")
+        if number in taken and taken[number]["role"] != role:
+            raise ValueError(f"{labels.get(role, role)}: account {number} is already the "
+                             f"{taken[number]['label']} account. Pick another account.")
+        out[role] = (number, name)
+    nums = [n for n, _ in out.values()]
+    if len(nums) != len(set(nums)):
+        raise ValueError("Two roles on this pool use the same account number. Each role needs its own account.")
+    return out
+
+
 def pool_form_page(request: Request, conn, pool_id: int, form: dict, error=None, notice=None, status_code=200):
     pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
     vendors, synced = vendor_options(conn)
     connected = rows(conn, "SELECT tenant_id, tenant_name FROM campfire_connection WHERE revoked_at IS NULL "
                            "ORDER BY connected_at DESC")
+    accounts = pool_accounts(conn, pool_id)
+    for a in accounts:
+        if f"acct_number_{a['role']}" in form:
+            a["own_number"] = form.get(f"acct_number_{a['role']}", "")
+            a["own_name"] = form.get(f"acct_name_{a['role']}", "")
     return render(request, "pool_form.html", status_code=status_code, nav="pools", pool=pool, form=form,
+                  accounts=accounts,
                   vendors=vendors, synced=synced, connected=connected, categories=POOL_CATEGORIES,
                   error=error, notice=notice)
 
@@ -999,8 +1053,13 @@ async def pool_edit(request: Request, pool_id: int):
         names = {v["id"]: v["name"] for v in rows(conn, "SELECT id, name FROM campfire_vendor")}
         try:
             d = parse_pool_details(form, names)
+            accts = parse_pool_accounts(form, conn, pool_id)
         except ValueError as exc:
             return pool_form_page(request, conn, pool_id, form, error=str(exc), status_code=400)
+        conn.execute("DELETE FROM pool_account WHERE pool_id = %s", (pool_id,))
+        for role, (number, name) in accts.items():
+            conn.execute("INSERT INTO pool_account (pool_id, role, number, name) VALUES (%s, %s, %s, %s)",
+                         (pool_id, role, number, name))
         conn.execute("""
             UPDATE pool SET category = %(category)s, fund_inception = %(fund_inception)s,
                    share_class_inception = %(share_class_inception)s, expense_gross = %(expense_gross)s,
@@ -1358,7 +1417,12 @@ def account_page(request: Request, conn, error=None, saved=False, status_code=20
             r["number"], r["name"] = overrides.get(r["role"], (r["number"], r["name"]))
     by_role = {r["role"]: r for r in roles}
     restrictions = [(RESTRICTIONS[k], by_role[v]) for k, v in NET_ASSET_ROLE.items()]
+    overrides_list = rows(conn, """
+        SELECT pa.*, p.name AS pool, r.label FROM pool_account pa JOIN pool p ON p.id = pa.pool_id
+        JOIN account_role r ON r.role = pa.role ORDER BY p.name, r.sort
+    """)
     return render(request, "accounts.html", status_code=status_code, nav="accounts", roles=roles,
+                  pool_overrides=overrides_list,
                   restrictions=restrictions, error=error, saved=saved)
 
 
@@ -1382,6 +1446,14 @@ async def accounts_save(request: Request):
             error = "Two roles use the same account number. Each role needs its own account."
         elif any(not name for _, name in values.values()):
             error = "Every role needs an account name."
+        else:
+            pool_nums = {r["number"]: r for r in rows(conn, """
+                SELECT pa.number, pa.role, p.name AS pool FROM pool_account pa JOIN pool p ON p.id = pa.pool_id""")}
+            for role, (n, _) in values.items():
+                hit = pool_nums.get(n)
+                if n and hit and (role not in POOL_ACCOUNT_ROLES or hit["role"] != role):
+                    error = f"Account {n} is already used by {hit['pool']} for another role. Pick another account."
+                    break
         if error:
             return account_page(request, conn, error=error, status_code=400, overrides=values)
         for role, (number, name) in values.items():
@@ -1405,6 +1477,16 @@ def accounts_csv(request: Request):
     out.writerow(["Account number", "Account name", "Account type", "Used for"])
     for r in roles:
         out.writerow([r["number"], r["name"], r["account_type"], r["description"]])
+    with db(request) as conn:
+        pool_rows = rows(conn, """
+            SELECT pa.number, pa.name, r.account_type, r.label, p.name AS pool FROM pool_account pa
+            JOIN account_role r ON r.role = pa.role JOIN pool p ON p.id = pa.pool_id ORDER BY pa.number
+        """)
+    seen = {r["number"] for r in roles}
+    for r in pool_rows:
+        if r["number"] not in seen:
+            seen.add(r["number"])
+            out.writerow([r["number"], r["name"], r["account_type"], f'{r["label"]} for {r["pool"]}'])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="lantern-accounts.csv"'})
 
