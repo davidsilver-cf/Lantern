@@ -289,7 +289,10 @@ def funds(request: Request):
 def fund_detail(request: Request, fund_id: int):
     with db(request) as conn:
         fund = one(conn, """
-            SELECT f.*, p.name AS pool FROM fund f LEFT JOIN pool p ON p.id = f.pool_id WHERE f.id = %s
+            SELECT f.*, p.name AS pool, rt.campfire_tag_id AS restriction_tag_id,
+                   rt.tag_name AS restriction_tag_name
+            FROM fund f LEFT JOIN pool p ON p.id = f.pool_id
+            LEFT JOIN restriction_tag rt ON rt.restriction = f.restriction WHERE f.id = %s
         """, (fund_id,))
         gifts = rows(conn, """
             SELECT g.*, d.name AS donor FROM gift g JOIN donor d ON d.id = g.donor_id
@@ -1429,7 +1432,8 @@ def account_page(request: Request, conn, error=None, saved=False, status_code=20
         for r in roles:
             r["number"], r["name"] = overrides.get(r["role"], (r["number"], r["name"]))
     by_role = {r["role"]: r for r in roles}
-    restrictions = [(RESTRICTIONS[k], by_role[v]) for k, v in NET_ASSET_ROLE.items()]
+    tags = {r["restriction"]: r for r in rows(conn, "SELECT * FROM restriction_tag")}
+    restrictions = [(RESTRICTIONS[k], by_role[v], tags.get(k)) for k, v in NET_ASSET_ROLE.items()]
     overrides_list = rows(conn, """
         SELECT pa.*, p.name AS pool, r.label FROM pool_account pa JOIN pool p ON p.id = pa.pool_id
         JOIN account_role r ON r.role = pa.role ORDER BY p.name, r.sort

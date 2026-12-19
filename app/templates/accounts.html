@@ -42,8 +42,9 @@ Leave the number blank for an account you already have.</div>
 {% for o in pool_overrides %}<tr><td><a href="/pools/{{ o.pool_id }}/edit">{{ o.pool }}</a></td><td>{{ o.label }}</td><td>{{ o.number }} {{ o.name }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No pool has its own accounts. All pools use the defaults above.</p>{% endif %}</div>
 <div class="panel"><h2>Net assets by fund restriction</h2>
-<p class="muted">A fund's restriction (set on the fund) decides which net asset account its balance sits in.</p>
-<table><tr><th>Fund restriction</th><th>Account</th></tr>
-{% for label, r in restrictions %}<tr><td>{{ label }}</td><td>{{ r.number or "" }} {{ r.name }}</td></tr>{% endfor %}
+<p class="muted">A fund's restriction (set on the fund) decides which net asset account its balance sits in, and which tag from Campfire's Restriction group goes on every line Lantern posts for it.</p>
+<table><tr><th>Fund restriction</th><th>Account</th><th>Restriction tag</th></tr>
+{% for label, r, t in restrictions %}<tr><td>{{ label }}</td><td>{{ r.number or "" }} {{ r.name }}</td>
+<td>{% if t and t.campfire_tag_id %}{{ t.tag_name }} <span class="muted">({{ t.campfire_tag_id }})</span>{% else %}<span class="badge">None</span>{% endif %}</td></tr>{% endfor %}
 </table></div>
 {% endblock %}

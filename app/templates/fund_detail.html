@@ -26,6 +26,7 @@
   <dt>Value in pool</dt><dd>{% if value %}{{ value.closing_balance|money }} ({{ value.ownership|pct }} of the pool) at {{ value.period_end }}{% else %}<span class="muted">Not valued yet</span>{% endif %}</dd>
   <dt>Operating fund</dt><dd>{{ "Yes" if fund.is_operating else "No" }}</dd>
   <dt>Campfire tag</dt><dd>{% if fund.campfire_tag_id %}Endowment Fund tag {{ fund.campfire_tag_id }}{% else %}<span class="badge">Not linked</span>{% endif %}</dd>
+  <dt>Restriction tag</dt><dd>{% if fund.restriction_tag_name %}{{ fund.restriction_tag_name }} <span class="muted">({{ fund.restriction_tag_id }})</span>{% else %}<span class="badge">None</span>{% endif %}</dd>
 </dl></div>
 <div class="panel"><h2>Open pledges</h2>
 {% if pledges %}<table><tr><th>Donor</th><th>Pledged</th><th class="num">Amount</th></tr>

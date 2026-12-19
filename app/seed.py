@@ -12,6 +12,15 @@ POOLS = [
     ("Pool 3", False, 1489172),
 ]
 
+# Restriction tag group (55949) in DS - Lantern, one tag per net asset class.
+RESTRICTION_TAGS = [
+    # restriction, Campfire tag id, tag name
+    ("board", 1492601, "Without Donor Restrictions"),
+    ("temporary", 1492602, "With Donor Restrictions - Temporary"),
+    ("permanent", 1492603, "With Donor Restrictions - Perpetual"),
+    ("pass_through", None, None),  # DAFs come later
+]
+
 FUNDS = [
     # number, name, restriction, operating, pool, Campfire tag id (Endowment Fund group)
     ("101", "Scholarship Fund", "permanent", False, "Pool 1", 1489182),
@@ -77,6 +86,12 @@ def seed(conn) -> None:
                 " WHERE role = %s AND number = %s",
                 (number, role, OLD_DEFAULTS[role]),
             )
+    for restriction, tag_id, tag_name in RESTRICTION_TAGS:
+        conn.execute(
+            "INSERT INTO restriction_tag (restriction, campfire_tag_id, tag_name) VALUES (%s, %s, %s) "
+            "ON CONFLICT (restriction) DO NOTHING",
+            (restriction, tag_id, tag_name),
+        )
     for name, unitized, tag in POOLS:
         conn.execute(
             "INSERT INTO pool (name, unitized, campfire_tag_id) VALUES (%s, %s, %s) "
