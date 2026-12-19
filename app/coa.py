@@ -55,7 +55,12 @@ class Outcome:
 
 def fetch_accounts(client: CampfireClient) -> dict[str, dict]:
     """Campfire's accounts keyed by number (accounts without a number are left out)."""
-    out: dict[str, dict] = {}
+    return {str(a["number"]): a for a in fetch_all(client) if a.get("number")}
+
+
+def fetch_all(client: CampfireClient) -> list[dict]:
+    """Every account in the workspace's chart of accounts that isn't deleted."""
+    out: list[dict] = []
     url, params = ACCOUNT_PATH, {"limit": PAGE_SIZE, "offset": 0, "include_inactive": "true"}
     for _ in range(MAX_PAGES):
         resp = client.get(url, params=params)
@@ -66,9 +71,7 @@ def fetch_accounts(client: CampfireClient) -> dict[str, dict]:
             raise CoaError(f"Campfire returned {resp.status_code} for the chart of accounts.")
         body = resp.json()
         results = body.get("results", body if isinstance(body, list) else [])
-        for a in results:
-            if a.get("number") and not a.get("is_deleted"):
-                out[str(a["number"])] = a
+        out.extend(a for a in results if not a.get("is_deleted"))
         nxt = body.get("next") if isinstance(body, dict) else None
         if not nxt:
             return out

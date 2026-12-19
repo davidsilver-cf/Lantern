@@ -21,6 +21,18 @@ RESTRICTION_TAGS = [
     ("pass_through", None, None),  # DAFs come later
 ]
 
+# Endowment Activity tag group (55683): the tag for each valuation journal type.
+ACTIVITY_TAGS = [
+    ("income", "Income", 1489175),
+    ("realized_gl", "Realized G/L", 1489176),
+    ("unrealized_gl", "Unrealized G/L", 1489177),
+    ("management_fee", "Management Fee", 1489178),
+    ("other_fees", "Other Fees", None),  # no tag in Campfire yet
+]
+
+# Settings that come from the connected Campfire workspace (DS - Lantern).
+CAMPFIRE_SETTINGS = {"campfire_entity_id": "66745"}
+
 FUNDS = [
     # number, name, restriction, operating, pool, Campfire tag id (Endowment Fund group)
     ("101", "Scholarship Fund", "permanent", False, "Pool 1", 1489182),
@@ -86,6 +98,15 @@ def seed(conn) -> None:
                 " WHERE role = %s AND number = %s",
                 (number, role, OLD_DEFAULTS[role]),
             )
+    for process, name, tag_id in ACTIVITY_TAGS:
+        conn.execute(
+            "INSERT INTO activity_tag (process, name, campfire_tag_id) VALUES (%s, %s, %s) "
+            "ON CONFLICT (process) DO NOTHING",
+            (process, name, tag_id),
+        )
+    for key, value in CAMPFIRE_SETTINGS.items():
+        conn.execute("INSERT INTO app_setting (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING",
+                     (key, value))
     for restriction, tag_id, tag_name in RESTRICTION_TAGS:
         conn.execute(
             "INSERT INTO restriction_tag (restriction, campfire_tag_id, tag_name) VALUES (%s, %s, %s) "
