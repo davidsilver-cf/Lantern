@@ -23,6 +23,7 @@ from . import charts
 from . import pools as pool_math
 from . import spending
 from . import statements as stmt
+from . import vendors as vendor_sync
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -67,6 +68,18 @@ TEMPLATES.env.filters["money"] = money
 TEMPLATES.env.filters["pct"] = pct
 TEMPLATES.env.filters["signed"] = signed_money
 TEMPLATES.env.filters["units"] = units_fmt
+
+
+def ratio_fmt(x) -> str:
+    """Expense ratio stored as a fraction: 0.00015 -> 0.015%, 0.0075 -> 0.75%."""
+    if x is None:
+        return "—"
+    text = format((Decimal(x) * 100).quantize(Decimal("0.0001")).normalize(), "f")
+    whole, _, frac = text.partition(".")
+    return f"{whole}.{frac.ljust(2, '0')}%"
+
+
+TEMPLATES.env.filters["ratio"] = ratio_fmt
 TEMPLATES.env.globals.update(
     RESTRICTIONS=RESTRICTIONS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS,
     FREQUENCIES=FREQUENCIES, VALUATION_FREQ=VALUATION_FREQ, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
@@ -848,6 +861,126 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
 def pool_detail(request: Request, pool_id: int):
     with db(request) as conn:
         return pool_page(request, conn, pool_id, form={"frequency": "quarterly"})
+
+
+POOL_CATEGORIES = [
+    "Large Blend", "Large Growth", "Large Value", "Mid-Cap Blend", "Small Blend", "Foreign Large Blend",
+    "Diversified Emerging Mkts", "World Large-Stock Blend", "Intermediate Core Bond",
+    "Intermediate Core-Plus Bond", "Short-Term Bond", "Inflation-Protected Bond", "High Yield Bond",
+    "Global Bond", "Real Estate", "Commodities Broad Basket", "Moderate Allocation",
+    "Global Allocation", "Multistrategy", "Money Market - Taxable",
+]
+POOL_DETAIL_FIELDS = ["category", "fund_inception", "share_class_inception", "expense_gross",
+                      "expense_gross_asof", "expense_net", "expense_net_asof", "manager_vendor_id"]
+
+
+def vendor_options(conn) -> tuple[list[dict], dict | None]:
+    vendors = rows(conn, "SELECT id, name, status FROM campfire_vendor ORDER BY lower(name)")
+    synced = rows(conn, "SELECT max(synced_at) AS at, count(*) AS n FROM campfire_vendor")[0]
+    return vendors, synced if synced["n"] else None
+
+
+def pool_form_page(request: Request, conn, pool_id: int, form: dict, error=None, notice=None, status_code=200):
+    pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+    vendors, synced = vendor_options(conn)
+    connected = rows(conn, "SELECT tenant_id, tenant_name FROM campfire_connection WHERE revoked_at IS NULL "
+                           "ORDER BY connected_at DESC")
+    return render(request, "pool_form.html", status_code=status_code, nav="pools", pool=pool, form=form,
+                  vendors=vendors, synced=synced, connected=connected, categories=POOL_CATEGORIES,
+                  error=error, notice=notice)
+
+
+def pool_form_values(pool: dict) -> dict:
+    f = {k: pool.get(k) for k in POOL_DETAIL_FIELDS}
+    for k in ("expense_gross", "expense_net"):
+        f[k] = "" if f[k] is None else format((f[k] * 100).normalize(), "f")
+    return {k: ("" if v is None else str(v)) for k, v in f.items()}
+
+
+def parse_pool_details(form: dict, vendor_names: dict[int, str]) -> dict:
+    out: dict = {"category": form.get("category", "").strip() or None}
+    for k in ("fund_inception", "share_class_inception", "expense_gross_asof", "expense_net_asof"):
+        v = form.get(k, "").strip()
+        try:
+            out[k] = date.fromisoformat(v) if v else None
+        except ValueError:
+            raise ValueError("Dates must be real dates (YYYY-MM-DD)") from None
+    for k, label in (("expense_gross", "gross"), ("expense_net", "net")):
+        v = form.get(k, "").strip().rstrip("%").strip()
+        if not v:
+            out[k] = None
+            continue
+        try:
+            pct = Decimal(v)
+        except InvalidOperation:
+            raise ValueError(f"The {label} expense ratio must be a percent, like 0.015") from None
+        if not Decimal(0) <= pct <= Decimal(10):
+            raise ValueError(f"The {label} expense ratio must be between 0% and 10%")
+        out[k] = pct / 100
+    if out["expense_gross"] is not None and out["expense_net"] is not None and out["expense_net"] > out["expense_gross"]:
+        raise ValueError("The net expense ratio can't be more than the gross ratio (net is after fee waivers)")
+    if out["share_class_inception"] and out["fund_inception"] and out["share_class_inception"] < out["fund_inception"]:
+        raise ValueError("The share class can't start before the fund")
+    vid = form.get("manager_vendor_id", "").strip()
+    if vid:
+        if not vid.isdigit() or int(vid) not in vendor_names:
+            raise ValueError("Pick the fund manager from the Campfire vendor list")
+        out["manager_vendor_id"], out["manager_name"] = int(vid), vendor_names[int(vid)]
+    else:
+        out["manager_vendor_id"], out["manager_name"] = None, None
+    return out
+
+
+@staff.get("/pools/{pool_id}/edit", response_class=HTMLResponse)
+def pool_edit_form(request: Request, pool_id: int, synced: int | None = None):
+    with db(request) as conn:
+        pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+        notice = f"Copied {synced} vendors from Campfire." if synced is not None else None
+        return pool_form_page(request, conn, pool_id, pool_form_values(pool), notice=notice)
+
+
+@staff.post("/pools/{pool_id}/edit")
+async def pool_edit(request: Request, pool_id: int):
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    with db(request) as conn:
+        one(conn, "SELECT id FROM pool WHERE id = %s", (pool_id,))
+        names = {v["id"]: v["name"] for v in rows(conn, "SELECT id, name FROM campfire_vendor")}
+        try:
+            d = parse_pool_details(form, names)
+        except ValueError as exc:
+            return pool_form_page(request, conn, pool_id, form, error=str(exc), status_code=400)
+        conn.execute("""
+            UPDATE pool SET category = %(category)s, fund_inception = %(fund_inception)s,
+                   share_class_inception = %(share_class_inception)s, expense_gross = %(expense_gross)s,
+                   expense_gross_asof = %(expense_gross_asof)s, expense_net = %(expense_net)s,
+                   expense_net_asof = %(expense_net_asof)s, manager_vendor_id = %(manager_vendor_id)s,
+                   manager_name = %(manager_name)s
+            WHERE id = %(id)s
+        """, {**d, "id": pool_id})
+    return RedirectResponse(f"/pools/{pool_id}", status_code=303)
+
+
+@staff.post("/pools/{pool_id}/vendors/refresh")
+def pool_vendor_refresh(request: Request, pool_id: int):
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    with db(request) as conn:
+        pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+        conn_row = rows(conn, "SELECT tenant_id FROM campfire_connection WHERE revoked_at IS NULL "
+                              "ORDER BY connected_at DESC LIMIT 1")
+        if not conn_row:
+            return pool_form_page(request, conn, pool_id, pool_form_values(pool), status_code=409,
+                                  error="Connect a Campfire workspace first, on the Campfire connection page.")
+    tenant_id = conn_row[0]["tenant_id"]
+    try:
+        vendors = vendor_sync.fetch_vendors(campfire_client(tenant_id))
+    except (vendor_sync.VendorSyncError, oauth.OAuthError) as exc:
+        with db(request) as conn:
+            return pool_form_page(request, conn, pool_id, pool_form_values(pool), error=str(exc), status_code=502)
+    with db(request) as conn:
+        n = vendor_sync.save_vendors(conn, tenant_id, vendors)
+    return RedirectResponse(f"/pools/{pool_id}/edit?synced={n}", status_code=303)
 
 
 @staff.post("/pools/{pool_id}/valuations")

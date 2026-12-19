@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ pool.name }}{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Edit {{ pool.name }} details</h1><div class="sub">Descriptors shown in the Details panel on the pool page</div></div></div>
+{% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+<div class="grid cols-3-1">
+<div class="panel">
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/pools/{{ pool.id }}/edit" class="stack">
+  <label>Fund manager <span class="hint">The investment manager, picked from the vendors in Campfire</span>
+    <select name="manager_vendor_id"><option value="">None</option>
+    {% for v in vendors %}<option value="{{ v.id }}" {{ 'selected' if form.manager_vendor_id == v.id|string }}>{{ v.name }}{% if v.status == 'INACTIVE' %} (inactive){% endif %}</option>{% endfor %}
+    </select></label>
+  {% if not vendors %}<p class="hint muted" style="margin-top:-6px">No Campfire vendors copied yet. Use “Get vendors from Campfire” on the right.</p>{% endif %}
+  <label>Category <span class="hint">Morningstar category, such as Large Blend. Pick one or type your own</span>
+    <input name="category" list="categories" value="{{ form.category }}" maxlength="80"></label>
+  <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+  <div class="row">
+    <label>Fund inception <span class="hint">When the fund started</span><input type="date" name="fund_inception" value="{{ form.fund_inception }}"></label>
+    <label>Share class inception <span class="hint">When the share class you hold started</span><input type="date" name="share_class_inception" value="{{ form.share_class_inception }}"></label>
+  </div>
+  <div class="row">
+    <label>Expense ratio, gross (%) <span class="hint">Before fee waivers, e.g. 0.015</span><input name="expense_gross" value="{{ form.expense_gross }}" inputmode="decimal"></label>
+    <label>Gross as of <span class="hint">Prospectus date</span><input type="date" name="expense_gross_asof" value="{{ form.expense_gross_asof }}"></label>
+  </div>
+  <div class="row">
+    <label>Expense ratio, net (%) <span class="hint">What the pool actually pays, after waivers</span><input name="expense_net" value="{{ form.expense_net }}" inputmode="decimal"></label>
+    <label>Net as of<input type="date" name="expense_net_asof" value="{{ form.expense_net_asof }}"></label>
+  </div>
+  <div class="actions"><button class="btn">Save</button><a class="btn ghost" href="/pools/{{ pool.id }}">Cancel</a></div>
+</form></div>
+<div class="panel"><h2>Campfire vendors</h2>
+  {% if synced %}<p class="muted">{{ synced.n }} vendors copied {{ synced.at.strftime('%b %-d, %Y %-I:%M %p') }} UTC.</p>{% else %}<p class="muted">Not copied yet.</p>{% endif %}
+  {% if connected %}<p class="muted">From {{ connected[0].tenant_name or "the connected workspace" }}.</p>
+  <form method="post" action="/pools/{{ pool.id }}/vendors/refresh"><button class="btn ghost">Get vendors from Campfire</button></form>
+  <p class="hint muted" style="margin-top:8px">Reads the vendor list only. Changes on this form that aren't saved are lost.</p>
+  {% else %}<p class="muted">Connect a workspace on the <a href="/settings">Campfire connection</a> page to load vendors.</p>{% endif %}
+</div>
+</div>
+{% endblock %}

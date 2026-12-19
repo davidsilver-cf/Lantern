@@ -2,7 +2,19 @@
 {% block title %}{{ pool.name }}{% include "_transactions.html" %}
 {% endblock %}
 {% block body %}
-<div class="head"><div><h1>{{ pool.name }}</h1><div class="sub">{% if pool.unitized %}Unitized: contributions buy new shares at the beginning NAV per share, and each fund owns its shares over total shares{% else %}Ownership %: each fund owns its balance over the pool total{% endif %}</div></div></div>
+<div class="head"><div><h1>{{ pool.name }}</h1><div class="sub">{% if pool.unitized %}Unitized: contributions buy new shares at the beginning NAV per share, and each fund owns its shares over total shares{% else %}Ownership %: each fund owns its balance over the pool total{% endif %}</div></div><div><a class="btn ghost" href="/pools/{{ pool.id }}/edit">Edit details</a></div></div>
+<div class="panel"><h2>Details</h2>
+{% if pool.manager_name or pool.category or pool.fund_inception or pool.share_class_inception or pool.expense_gross is not none or pool.expense_net is not none %}
+<div class="details-grid">
+  <div class="item"><span class="k">Fund manager</span><span class="v">{% if pool.manager_name %}{{ pool.manager_name }}{% else %}<span class="muted">Not set</span>{% endif %}</span></div>
+  <div class="item"><span class="k">Category</span><span class="v">{{ pool.category or "—" }}</span></div>
+  <div class="item"><span class="k">Fund inception</span><span class="v">{{ pool.fund_inception.strftime('%m/%d/%Y') if pool.fund_inception else "—" }}</span></div>
+  <div class="item"><span class="k">Share class inception</span><span class="v">{{ pool.share_class_inception.strftime('%m/%d/%Y') if pool.share_class_inception else "—" }}</span></div>
+  <div class="item"><span class="k">Expense ratio (gross){% if pool.expense_gross_asof %}<small>{{ pool.expense_gross_asof.strftime('%m/%d/%Y') }}</small>{% endif %}</span><span class="v">{{ pool.expense_gross|ratio }}</span></div>
+  <div class="item"><span class="k">Expense ratio (net){% if pool.expense_net_asof %}<small>{{ pool.expense_net_asof.strftime('%m/%d/%Y') }}</small>{% endif %}</span><span class="v">{{ pool.expense_net|ratio }}</span></div>
+</div>
+{% else %}<p class="muted">No details yet. <a href="/pools/{{ pool.id }}/edit">Add the fund manager, category, inception dates and expense ratios</a>.</p>{% endif %}
+</div>
 {% if latest %}{% set prev = history[1] if history|length > 1 else none %}{% set invested = history|sum(attribute='net_flows') %}
 <div class="grid cols-4" style="margin-bottom:18px">
   <div class="stat"><div class="label">Ending valuation</div><div class="value hero">{{ latest.market_value|money }}</div>
