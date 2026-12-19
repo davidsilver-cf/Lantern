@@ -14,10 +14,7 @@
   <div class="item"><span class="k">Expense ratio (net){% if pool.expense_net_asof %}<small>{{ pool.expense_net_asof.strftime('%m/%d/%Y') }}</small>{% endif %}</span><span class="v">{{ pool.expense_net|ratio }}</span></div>
 </div>
 {% else %}<p class="muted">No details yet. <a href="/pools/{{ pool.id }}/edit">Add the fund manager, category, inception dates and expense ratios</a>.</p>{% endif %}
-<details class="adb" style="margin-top:12px"><summary><strong>GL accounts</strong> <span class="muted">· {% set n = accounts|selectattr("override")|list|length %}{% if n %}{{ n }} of {{ accounts|length }} set for this pool, the rest from Account setup{% else %}all from Account setup{% endif %}</span></summary>
-<table><tr><th>Role</th><th>Account</th><th>From</th></tr>
-{% for a in accounts %}<tr><td>{{ a.label }}</td><td>{{ a.number or "" }} {{ a.name }}</td><td>{% if a.override %}<span class="badge accent">This pool</span>{% else %}<span class="badge">Default</span>{% endif %}</td></tr>{% endfor %}
-</table></details>
+
 </div>
 {% if latest %}{% set prev = history[1] if history|length > 1 else none %}{% set invested = history|sum(attribute='net_flows') %}
 <div class="grid cols-4" style="margin-bottom:18px">
@@ -108,4 +105,9 @@
 <td>{% if v.statement_id %}<a href="/pools/{{ pool.id }}/statements/{{ v.statement_id }}" target="_blank">Statement</a> {% endif %}{% if v.campfire_je_id %}<span class="badge ok">Posted</span>{% else %}<span class="badge">Not posted</span>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No valuations yet.</p>{% endif %}</div>
 {% include "_transactions.html" %}
+<div class="panel"><details class="setup"><summary><h2 style="display:inline">Setup</h2> <span class="muted">· GL accounts: {% set n = accounts|selectattr("override")|list|length %}{% if n %}{{ n }} of {{ accounts|length }} set for this pool, the rest from Account setup{% else %}all from Account setup{% endif %}</span></summary>
+<p class="muted" style="margin-top:10px">Where this pool's valuation postings go in Campfire. <a href="/pools/{{ pool.id }}/edit">Change them on Edit details</a>.</p>
+<table><tr><th>Role</th><th>Account</th><th>From</th></tr>
+{% for a in accounts %}<tr><td>{{ a.label }}</td><td>{{ a.number or "" }} {{ a.name }}</td><td>{% if a.override %}<span class="badge accent">This pool</span>{% else %}<span class="badge">Default</span>{% endif %}</td></tr>{% endfor %}
+</table></details></div>
 {% endblock %}
