@@ -247,3 +247,9 @@ CREATE TABLE IF NOT EXISTS pool_adb_stretch (
     event         TEXT NOT NULL,
     UNIQUE (valuation_id, fund_id, seq)
 );
+
+-- Spending policy additions (Dave, 2026-12-19): underwater rule and admin fee.
+ALTER TABLE fund ADD COLUMN IF NOT EXISTS underwater_rule TEXT NOT NULL DEFAULT 'spend';
+ALTER TABLE fund ADD COLUMN IF NOT EXISTS underwater_rate NUMERIC(6,4);
+ALTER TABLE fund ADD COLUMN IF NOT EXISTS admin_fee_rate NUMERIC(6,4) NOT NULL DEFAULT 0;
+ALTER TABLE fund ADD COLUMN IF NOT EXISTS admin_fee_mode TEXT NOT NULL DEFAULT 'included';

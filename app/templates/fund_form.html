@@ -1,34 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Edit {{ fund.name }}<script>
-// Live plain-English example of the policy as it is being edited.
-(function () {
-  var box = document.getElementById('policy-example'); if (!box) return;
-  var fyMonth = Number(box.dataset.fyMonth);
-  var form = box.closest('form');
-  var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  function monthEnd(y, m) { while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return new Date(y, m, 0); }
-  function fmt(d) { return months[d.getMonth()].slice(0, 3) + ' ' + d.getDate() + ', ' + d.getFullYear(); }
-  function update() {
-    var rate = parseFloat(form.spend_rate.value), n = parseInt(form.spend_periods.value, 10);
-    var lag = parseInt(form.spend_lag_months.value || '0', 10), unit = form.spend_unit.value;
-    if (!(rate >= 0) || !(n >= 1) || !(lag >= 0)) { box.textContent = 'Enter a rate, a length and a delay to see an example.'; return; }
-    var now = new Date(), fyEnd = monthEnd(now.getFullYear(), fyMonth);
-    if (fyEnd < now) fyEnd = monthEnd(now.getFullYear() + 1, fyMonth);
-    var prior = monthEnd(fyEnd.getFullYear() - 1, fyMonth);
-    var last = monthEnd(prior.getFullYear(), prior.getMonth() + 1 - lag);
-    if (unit === 'quarter') while ((last.getMonth() + 1) % 3) last = monthEnd(last.getFullYear(), last.getMonth());
-    var step = unit === 'quarter' ? 3 : 1;
-    var first = monthEnd(last.getFullYear(), last.getMonth() + 1 - step * (n - 1));
-    var fyStart = new Date(prior.getFullYear(), prior.getMonth(), prior.getDate() + 1);
-    var word = unit === 'quarter' ? 'quarter-end' : 'month-end';
-    box.textContent = 'Example: for the fiscal year ' + fmt(fyStart) + ' to ' + fmt(fyEnd) + ', the fund may spend ' +
-      rate.toFixed(2) + '% of ' + (n === 1 ? 'its value on ' + fmt(last) : 'the average of its value at ' + n + ' ' + word + 's, from ' + fmt(first) + ' through ' + fmt(last)) + '.';
-  }
-  form.querySelectorAll('[data-policy]').forEach(function (el) { el.addEventListener('input', update); });
-  update();
-})();
-</script>
-{% endblock %}
+{% block title %}Edit {{ fund.name }}{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Edit {{ fund.number }} {{ fund.name }}</h1></div></div>
 <div class="panel">
@@ -55,6 +26,26 @@
         <select name="spend_unit" data-policy>{% for k, v in SPEND_UNITS.items() %}<option value="{{ k }}" {{ 'selected' if fund.spend_unit == k }}>{{ v }}</option>{% endfor %}</select></label>
     </div>
     <div class="callout example" id="policy-example" data-fy-month="{{ fy_month }}"></div>
+  </fieldset>
+  <fieldset class="policy">
+    <legend>Admin fee</legend>
+    <p class="muted">A percent of the same average value that goes to the operating fund each year to cover the cost of managing the endowment. Operating funds don't pay it.</p>
+    <div class="row">
+      <label>Admin fee (%) <span class="hint">Often 0.5% to 1%. Use 0 for no fee.</span>
+        <input name="admin_fee_rate" value="{{ fund.admin_fee_rate_raw if fund.admin_fee_rate_raw is defined else '%.2f'|format((fund.admin_fee_rate or 0) * 100) }}" inputmode="decimal"></label>
+      <label>How it's charged <span class="hint">Included: a 4.5% spend rate with a 0.5% fee leaves 4% for the fund's purpose. Added: the fund spends 4.5% and pays 0.5% on top, 5% in all.</span>
+        <select name="admin_fee_mode">{% for k, v in FEE_MODES.items() %}<option value="{{ k }}" {{ 'selected' if (fund.admin_fee_mode or 'included') == k }}>{{ v }}</option>{% endfor %}</select></label>
+    </div>
+  </fieldset>
+  <fieldset class="policy">
+    <legend>Underwater rule</legend>
+    <p class="muted">A donor-restricted fund (permanently or temporarily restricted) is <strong>underwater</strong> when its value at the prior fiscal year end is below its historic gift value, the total its donors gave. UPMIFA lets a prudent board keep spending, but many policies pause or cut spending until the fund recovers. Board-designated and pass-through funds are not tested.</p>
+    <div class="row">
+      <label>When underwater <span class="hint">What this fund does when it is underwater at the prior fiscal year end</span>
+        <select name="underwater_rule" id="underwater_rule">{% for k, v in UNDERWATER_RULES.items() %}<option value="{{ k }}" {{ 'selected' if (fund.underwater_rule or 'spend') == k }}>{{ v }}</option>{% endfor %}</select></label>
+      <label>Lower spend rate (%) <span class="hint">Only for "Spend at a lower rate", for example 2%. Must be below the normal rate.</span>
+        <input name="underwater_rate" value="{{ fund.underwater_rate_raw if fund.underwater_rate_raw is defined else ('%.2f'|format(fund.underwater_rate * 100) if fund.underwater_rate is not none else '') }}" inputmode="decimal"></label>
+    </div>
   </fieldset>
   <label class="check"><input type="checkbox" name="is_operating" {{ 'checked' if fund.is_operating }}> Operating fund (receives admin fees)</label>
   <div class="actions"><button class="btn">Save</button><a class="btn ghost" href="/funds/{{ fund.id }}">Cancel</a></div>
