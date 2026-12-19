@@ -50,7 +50,7 @@ Sign in at `/login` with the `ADMIN_TOKEN` value (Render shows it in the service
 - **Distributions**: spending requests per fund, saved as drafts or submitted for approval.
 - **Account setup**: the Campfire GL account for each kind of posting (cash, pledges receivable and discount, investments in pools, DAF payable, the three net asset classes, contributions, investment income, realized and unrealized gain/loss, fees, distributions), seeded with the plan's suggested numbers. A CSV download lists the accounts to create in Campfire. Fund restrictions map to the net asset accounts.
 - **Campfire connection**: app credential status, redirect URL, connect button.
-- **Theme**: Light, Dark or Auto from the switch at the bottom of the sidebar. Auto follows the computer's setting; the choice is saved in the browser. Charts use their own dark-mode colors, and printing (receipts) is always light.
+- **Theme**: Light, Dark or Auto from the switch at the top right of every staff page. Auto follows the computer's setting; the choice is saved in the browser. Charts use their own dark-mode colors, and printing (receipts) is always light.
 
 Nothing is posted to Campfire yet: records show "Not posted" until posting is built.
 
