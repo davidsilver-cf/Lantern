@@ -217,3 +217,36 @@ def donor_shares(fund_value: Decimal, gain: Decimal, gifts_by_donor: dict[int, D
     out[biggest][1] += gain - sum(v[1] for v in out.values())
     out[biggest][2] += fund_value - sum(v[2] for v in out.values())
     return {d: tuple(v) for d, v in out.items()}
+
+
+@dataclass(frozen=True)
+class FundPeriod:
+    """One fund's line in one valuation, plus the gifts each donor made in that period."""
+    opening: Decimal
+    contributions: Decimal
+    distributions: Decimal
+    closing: Decimal
+    gain: Decimal
+    gifts: dict[int, Decimal]
+
+
+def fund_ownership(periods: list[FundPeriod]) -> dict[int, tuple[Decimal, Decimal, Decimal]]:
+    """Roll each donor's percent ownership of a fund forward through its valuations.
+
+    Each period a donor's stake is their value at the last valuation plus their gifts
+    in the period; distributions reduce every stake in proportion. The fund's ending
+    value and net change are split by those stakes. Returns donor_id -> (ownership,
+    net change, value) for the last period.
+    """
+    values: dict[int, Decimal] = {}
+    result: dict[int, tuple[Decimal, Decimal, Decimal]] = {}
+    for p in periods:
+        stakes = {d: values.get(d, ZERO) + p.gifts.get(d, ZERO) for d in set(values) | set(p.gifts)}
+        before = p.opening + p.contributions
+        if before > 0 and p.distributions:
+            scale = (before - p.distributions) / before
+            stakes = {d: s * scale for d, s in stakes.items()}
+        stakes = {d: s for d, s in stakes.items() if s > 0}
+        result = donor_shares(p.closing, p.gain, stakes)
+        values = {d: v[2] for d, v in result.items()}
+    return result
