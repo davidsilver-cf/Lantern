@@ -805,24 +805,33 @@ def pledge_detail(request: Request, pledge_id: int):
 def distributions(request: Request):
     with db(request) as conn:
         items = rows(conn, """
-            SELECT x.*, f.number || ' ' || f.name AS fund
+            SELECT x.*, f.number || ' ' || f.name AS fund,
+                   coalesce((SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM distribution_pool dp
+                             JOIN pool p ON p.id = dp.pool_id WHERE dp.distribution_id = x.id), '') AS pools
             FROM distribution x JOIN fund f ON f.id = x.fund_id ORDER BY x.created_at DESC
         """)
     return render(request, "distributions.html", nav="distributions", items=items)
 
 
+def distribution_form_lists(conn) -> dict:
+    mixes = {f: [{"pool": p["pool"], "pct": format(p["pct"].normalize(), "f")} for p in allocations.fund_mix(conn, f)]
+             for f in allocations.all_mixes(conn)}
+    return {"funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
+            "pools": rows(conn, "SELECT id, name FROM pool ORDER BY name"), "mixes": mixes}
+
+
 @staff.get("/distributions/new", response_class=HTMLResponse)
 def distribution_new_form(request: Request):
     with db(request) as conn:
-        funds_list = rows(conn, "SELECT id, number, name FROM fund ORDER BY number")
-    return render(request, "distribution_form.html", nav="distributions", funds=funds_list, form={}, error=None)
+        lists = distribution_form_lists(conn)
+    return render(request, "distribution_form.html", nav="distributions", form={}, error=None, **lists)
 
 
 @staff.post("/distributions/new")
 def distribution_new(
     request: Request, fund_id: int = Form(...), amount: str = Form(...), purpose: str = Form(...),
     payee: str = Form(""), requested_by: str = Form(...), needed_by: str = Form(""),
-    action: str = Form("draft"),
+    action: str = Form("draft"), source_pool: str = Form(""),
 ):
     form = locals().copy()
     form.pop("request")
@@ -831,22 +840,29 @@ def distribution_new(
         needed = parse_date(needed_by, "Needed by") if needed_by else None
         if not purpose.strip() or not requested_by.strip():
             raise ValueError("Say what the money is for and who is asking")
+        with db(request) as conn:
+            if source_pool:
+                if not source_pool.isdigit() or not rows(conn, "SELECT 1 FROM pool WHERE id = %s", (int(source_pool),)):
+                    raise ValueError("Pick a pool from the list")
+                mix = {int(source_pool): Decimal(100)}
+            else:
+                mix = allocations.all_mixes(conn).get(fund_id)
+                if not mix:
+                    raise ValueError("This fund has no default pool mix. Pick the pool to take the money from.")
     except ValueError as exc:
         with db(request) as conn:
-            funds_list = rows(conn, "SELECT id, number, name FROM fund ORDER BY number")
+            lists = distribution_form_lists(conn)
         return render(request, "distribution_form.html", status_code=400, nav="distributions",
-                      funds=funds_list, form=form, error=str(exc))
+                      form=form, error=str(exc), **lists)
     status = "submitted" if action == "submit" else "draft"
     with db(request) as conn:
         dist_id = conn.execute("""
             INSERT INTO distribution (fund_id, amount, purpose, payee, requested_by, needed_by, status,
-                                      submitted_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END) RETURNING id
+                                      submitted_at, source_pool_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END, %s) RETURNING id
         """, (fund_id, value, purpose.strip(), payee.strip() or None, requested_by.strip(), needed,
-              status, status)).fetchone()[0]
-        mix = allocations.all_mixes(conn).get(fund_id)
-        if mix:
-            allocations.set_distribution_slices(conn, dist_id, value, mix)
+              status, status, int(source_pool) if source_pool else None)).fetchone()[0]
+        allocations.set_distribution_slices(conn, dist_id, value, mix)
     return RedirectResponse("/distributions", status_code=303)
 
 
