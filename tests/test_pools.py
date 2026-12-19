@@ -53,3 +53,26 @@ def test_donor_shares_follow_gifts_and_add_up():
     assert s[8][0] == D(2) / D(3)
     assert sum(v[2] for v in s.values()) == D("1000.00")
     assert sum(v[1] for v in s.values()) == D("100.00")
+
+
+def test_fees_and_unrealized_roll_forward_and_allocate():
+    opening = {1: Holding(D("75000"), D("7500")), 2: Holding(D("25000"), D("2500"))}
+    r = allocate(opening, {2: Flow(D("10000"))}, D("114000"), unitized=True,
+                 management_fee=D("500"), other_fees=D("100"))
+    # 100,000 + 10,000 + unrealized - 500 - 100 = 114,000
+    assert r.unrealized == D("4600")
+    assert r.gain == D("4000")
+    assert r.units_begin == D("10000") and r.units_new == D("1000") and r.total_units == D("11000")
+    assert r.unit_value_open == D("10") and r.unit_value_close == D("114000") / D("11000")
+    a1, a2 = r.allocations
+    assert a2.units_begin == D("2500") and a2.units_new == D("1000") and a2.units == D("3500")
+    assert a1.management_fee + a2.management_fee == D("500")
+    assert a1.other_fees + a2.other_fees == D("100")
+    assert a1.unrealized + a2.unrealized == D("4600")
+    for a in (a1, a2):
+        assert a.opening_balance + a.contributions + a.unrealized - a.management_fee - a.other_fees == a.closing_balance
+
+
+def test_negative_fee_rejected():
+    with pytest.raises(ValueError):
+        allocate({1: Holding(D("1"), D("1"))}, {}, D("1"), unitized=True, management_fee=D("-1"))

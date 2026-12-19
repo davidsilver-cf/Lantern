@@ -16,7 +16,7 @@ nav.side a:hover { background: #2c2c29; text-decoration: none; }
 nav.side a.on { background: #34332f; color: #fff; }
 nav.side .grow { flex: 1; }
 nav.side form button { width: 100%; text-align: left; background: none; border: 0; color: #a3a19b; padding: 8px 10px; cursor: pointer; font: inherit; }
-main { padding: 28px 36px; max-width: 1200px; }
+main { padding: 28px 36px; max-width: 1440px; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 h1 { font-size: 22px; margin: 0; }
 h2 { font-size: 15px; margin: 0 0 10px; }
@@ -63,3 +63,10 @@ dl.facts dd { margin: 0; }
 .receipt h1 { font-size: 20px; }
 @media print { nav.side, .noprint { display: none; } .shell { display: block; } main { padding: 0; } .receipt { border: 0; } }
 td:first-child { white-space: nowrap; }
+table.summary { max-width: 760px; }
+table.summary td:nth-child(3) { padding-left: 40px; color: var(--muted); }
+table.summary td:first-child { color: var(--muted); }
+table.summary tr.total td { font-weight: 700; color: var(--ink); border-top: 2px solid var(--ink); }
+.wide { overflow-x: auto; }
+.wide table th, .wide table td { padding: 8px 6px; font-size: 13px; }
+.wide table th { font-size: 11px; }

@@ -119,12 +119,20 @@ CREATE TABLE IF NOT EXISTS pool_valuation (
     pool_id        INTEGER NOT NULL REFERENCES pool(id),
     period_end     DATE NOT NULL,
     frequency      TEXT NOT NULL,   -- monthly | quarterly
-    market_value   NUMERIC(16,2) NOT NULL CHECK (market_value >= 0),
+    market_value   NUMERIC(16,2) NOT NULL CHECK (market_value >= 0),  -- ending valuation
     opening_value  NUMERIC(16,2) NOT NULL,
+    contributions  NUMERIC(16,2) NOT NULL,
+    distributions  NUMERIC(16,2) NOT NULL,
     net_flows      NUMERIC(16,2) NOT NULL,
-    gain           NUMERIC(16,2) NOT NULL,
-    unit_value     NUMERIC(18,6),
-    total_units    NUMERIC(20,6),
+    unrealized_gl  NUMERIC(16,2) NOT NULL,
+    management_fee NUMERIC(16,2) NOT NULL DEFAULT 0,
+    other_fees     NUMERIC(16,2) NOT NULL DEFAULT 0,
+    gain           NUMERIC(16,2) NOT NULL,          -- unrealized_gl - fees
+    units_begin    NUMERIC(20,6),
+    units_new      NUMERIC(20,6),
+    total_units    NUMERIC(20,6),                    -- ending shares
+    unit_value_begin NUMERIC(18,6),                  -- beginning NAV per share
+    unit_value     NUMERIC(18,6),                    -- ending NAV per share
     notes          TEXT,
     campfire_je_id BIGINT,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -138,6 +146,11 @@ CREATE TABLE IF NOT EXISTS pool_allocation (
     opening_balance  NUMERIC(16,2) NOT NULL,
     contributions    NUMERIC(16,2) NOT NULL,
     distributions    NUMERIC(16,2) NOT NULL,
+    unrealized_gl    NUMERIC(16,2) NOT NULL,
+    management_fee   NUMERIC(16,2) NOT NULL,
+    other_fees       NUMERIC(16,2) NOT NULL,
+    units_begin      NUMERIC(20,6) NOT NULL,
+    units_new        NUMERIC(20,6) NOT NULL,
     units            NUMERIC(20,6) NOT NULL,
     ownership        NUMERIC(12,10) NOT NULL,
     gain             NUMERIC(16,2) NOT NULL,

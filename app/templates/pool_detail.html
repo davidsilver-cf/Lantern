@@ -1,11 +1,11 @@
-{% extends "base.html" %}
+{% extends "base.html" %}{% from "_pool.html" import summary, funds_table %}
 {% block title %}{{ pool.name }}{% endblock %}
 {% block body %}
-<div class="head"><div><h1>{{ pool.name }}</h1><div class="sub">{% if pool.unitized %}Unitized: new money buys units at the opening value per unit, and each fund owns its units over total units{% else %}Ownership %: each fund owns its balance over the pool total{% endif %}</div></div></div>
+<div class="head"><div><h1>{{ pool.name }}</h1><div class="sub">{% if pool.unitized %}Unitized: contributions buy new shares at the beginning NAV per share, and each fund owns its shares over total shares{% else %}Ownership %: each fund owns its balance over the pool total{% endif %}</div></div></div>
 {% if latest %}<div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Market value</div><div class="value">{{ latest.market_value|money }}</div><div class="note">at {{ latest.period_end }}</div></div>
-  <div class="stat"><div class="label">Last period</div><div class="value">{{ latest.gain|signed }}</div><div class="note">{{ VALUATION_FREQ[latest.frequency] }} valuation</div></div>
-  {% if pool.unitized %}<div class="stat"><div class="label">Value per unit</div><div class="value">${{ "%.4f"|format(latest.unit_value or 0) }}</div><div class="note">{{ latest.total_units|units }} units</div></div>{% endif %}
+  <div class="stat"><div class="label">Ending valuation</div><div class="value">{{ latest.market_value|money }}</div><div class="note">at {{ latest.period_end }}</div></div>
+  <div class="stat"><div class="label">Last period net</div><div class="value">{{ latest.gain|signed }}</div><div class="note">{{ VALUATION_FREQ[latest.frequency] }} valuation</div></div>
+  {% if pool.unitized %}<div class="stat"><div class="label">NAV per share</div><div class="value">${{ "%.4f"|format(latest.unit_value or 0) }}</div><div class="note">{{ latest.total_units|units }} shares</div></div>{% endif %}
   <div class="stat"><div class="label">Funds</div><div class="value">{{ holdings|length }}</div><div class="note">holding a share</div></div>
 </div>{% endif %}
 
@@ -17,7 +17,11 @@
     <label>Period end<input type="date" name="period_end" value="{{ form.period_end or '' }}" required></label>
     <label>Frequency<select name="frequency">{% for k, v in VALUATION_FREQ.items() %}<option value="{{ k }}" {{ 'selected' if form.frequency == k }}>{{ v }}</option>{% endfor %}</select></label>
   </div>
-  <label>Market value at period end ($) <span class="hint">From the custodian or manager statement</span><input name="market_value" value="{{ form.market_value or '' }}" inputmode="decimal" required></label>
+  <label>Ending valuation ($) <span class="hint">Market value at period end, after fees, from the custodian or manager statement</span><input name="market_value" value="{{ form.market_value or '' }}" inputmode="decimal" required></label>
+  <div class="row">
+    <label>Management fee ($)<input name="management_fee" value="{{ form.management_fee or '' }}" inputmode="decimal" placeholder="0.00"></label>
+    <label>Other fees ($) <span class="hint">Custody, audit, admin</span><input name="other_fees" value="{{ form.other_fees or '' }}" inputmode="decimal" placeholder="0.00"></label>
+  </div>
   <label>Notes<input name="notes" value="{{ form.notes or '' }}" placeholder="For example, Q4 custodian statement"></label>
   <div class="actions"><button class="btn ghost" name="action" value="preview">Preview allocation</button>{% if preview %}<button class="btn" name="action" value="save">Save valuation</button>{% endif %}</div>
 </form></div>
@@ -27,20 +31,20 @@
 </div>
 
 {% if preview %}{% set r = preview.result %}
-<div class="panel"><h2>Allocation preview</h2>
-<p class="muted">Opening {{ r.opening_value|money }}{% if preview.prior %} at {{ preview.prior.period_end }}{% endif %} · net new money {{ r.net_flows|signed }} · market value {{ r.market_value|money }} · change {{ r.gain|signed }}{% if r.period_return is not none %} ({{ r.period_return|pct }}){% endif %}{% if pool.unitized %} · value per unit {{ "$%.4f"|format(r.unit_value_open) }} → {{ "$%.4f"|format(r.unit_value_close or 0) }}{% endif %}</p>
-<table><tr><th>Fund</th><th class="num">Opening</th><th class="num">New money</th>{% if pool.unitized %}<th class="num">Units</th>{% endif %}<th class="num">Ownership</th><th class="num">Allocated</th><th class="num">Closing</th></tr>
-{% for a in r.allocations %}<tr><td>{{ names[a.fund_id] }}</td><td class="num">{{ a.opening_balance|money }}</td><td class="num">{{ (a.contributions - a.distributions)|signed }}</td>{% if pool.unitized %}<td class="num">{{ a.units|units }}</td>{% endif %}<td class="num">{{ a.ownership|pct }}</td><td class="num">{{ a.gain|signed }}</td><td class="num">{{ a.closing_balance|money }}</td></tr>{% endfor %}
-</table></div>{% endif %}
+<div class="panel"><h2>Allocation preview{% if preview.prior %} · period after {{ preview.prior.period_end }}{% endif %}</h2>
+{{ summary(r, pool.unitized) }}
+<h2 style="margin-top:18px">By fund</h2>
+<div class="wide">{{ funds_table(r.allocations, pool.unitized, names) }}</div>
+</div>{% endif %}
 
 <div class="panel"><h2>Current ownership</h2>
-{% if holdings %}<table><tr><th>Fund</th>{% if pool.unitized %}<th class="num">Units</th>{% endif %}<th class="num">Ownership</th><th class="num">Value</th></tr>
+{% if holdings %}<table><tr><th>Fund</th>{% if pool.unitized %}<th class="num">Shares</th>{% endif %}<th class="num">Ownership</th><th class="num">Value</th></tr>
 {% for h in holdings %}<tr><td><a href="/funds/{{ h.fund_id }}">{{ h.fund }}</a></td>{% if pool.unitized %}<td class="num">{{ h.units|units }}</td>{% endif %}<td class="num">{{ h.ownership|pct }}</td><td class="num">{{ h.closing_balance|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">Not valued yet. The first valuation brings in every gift to this pool's funds up to its date.</p>{% endif %}</div>
 
 <div class="panel"><h2>Valuation history</h2>
-{% if history %}<table><tr><th>Period end</th><th>Frequency</th><th class="num">Opening</th><th class="num">New money</th><th class="num">Change</th><th class="num">Market value</th><th>Campfire</th></tr>
-{% for v in history %}<tr><td><a href="/pools/{{ pool.id }}/valuations/{{ v.id }}">{{ v.period_end }}</a></td><td>{{ VALUATION_FREQ[v.frequency] }}</td><td class="num">{{ v.opening_value|money }}</td><td class="num">{{ v.net_flows|signed }}</td><td class="num">{{ v.gain|signed }}</td><td class="num">{{ v.market_value|money }}</td>
+{% if history %}<table><tr><th>Period end</th><th>Frequency</th><th class="num">Beginning</th><th class="num">Contributions</th><th class="num">Unrealized G/L</th><th class="num">Fees</th><th class="num">Ending</th>{% if pool.unitized %}<th class="num">NAV/share</th>{% endif %}<th>Campfire</th></tr>
+{% for v in history %}<tr><td><a href="/pools/{{ pool.id }}/valuations/{{ v.id }}">{{ v.period_end }}</a></td><td>{{ VALUATION_FREQ[v.frequency] }}</td><td class="num">{{ v.opening_value|money }}</td><td class="num">{{ v.net_flows|signed }}</td><td class="num">{{ v.unrealized_gl|signed }}</td><td class="num">{{ (v.management_fee + v.other_fees)|money }}</td><td class="num">{{ v.market_value|money }}</td>{% if pool.unitized %}<td class="num">{{ "$%.4f"|format(v.unit_value or 0) }}</td>{% endif %}
 <td>{% if v.campfire_je_id %}<span class="badge ok">Posted</span>{% else %}<span class="badge">Not posted</span>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No valuations yet.</p>{% endif %}</div>
 {% endblock %}
