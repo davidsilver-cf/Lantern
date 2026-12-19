@@ -191,3 +191,23 @@ CREATE TABLE IF NOT EXISTS statement_import (
     uploaded_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS statement_id BIGINT REFERENCES statement_import(id);
+
+-- Pool details (Dave, 2026-12-19): descriptors shown on the pool page.
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS category               TEXT;
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS fund_inception         DATE;
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS share_class_inception  DATE;
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS expense_gross          NUMERIC(8,6);   -- 0.00015 = 0.015%
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS expense_gross_asof     DATE;
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS expense_net            NUMERIC(8,6);
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS expense_net_asof       DATE;
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS manager_vendor_id      BIGINT;         -- Campfire vendor id
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS manager_name           TEXT;           -- vendor name when picked
+
+-- Campfire vendors, copied from the connected workspace for the fund manager picker.
+CREATE TABLE IF NOT EXISTS campfire_vendor (
+    id          BIGINT PRIMARY KEY,
+    tenant_id   BIGINT NOT NULL,
+    name        TEXT NOT NULL,
+    status      TEXT,
+    synced_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);

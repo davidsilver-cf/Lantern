@@ -119,3 +119,11 @@ nav.side .brand { display: flex; align-items: center; gap: 10px; }
 nav.side .brand img { border-radius: 7px; display: block; }
 .login-logo { display: block; margin: 0 0 8px -6px; }
 nav.side .brand .word { color: #fff; }
+
+.notice { background: var(--ok-soft, #e6f4ea); color: var(--ok, #1e6b34); border-radius: 6px; padding: 10px 12px; margin: 0 0 14px; }
+.details-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; }
+.details-grid .item { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line, #e8e4da); }
+.details-grid .item .k { font-weight: 600; }
+.details-grid .item .k small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.details-grid .item .v { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) { .details-grid { grid-template-columns: 1fr; } }
