@@ -6,9 +6,11 @@
   <div class="stat"><div class="label">Total pooled value</div><div class="value">{{ total|money }}</div><div class="note">At each pool's latest valuation</div></div>
 </div>
 <div class="panel"><table>
-<tr><th>Pool</th><th>Method</th><th class="num">Funds</th><th>Last valued</th><th class="num">Valuation</th><th class="num">NAV/share</th><th class="num">Last period net</th></tr>
+<tr><th>Pool</th><th>Fund manager</th><th>Category</th><th>Method</th><th class="num">Funds</th><th>Last valued</th><th class="num">Valuation</th><th class="num">NAV/share</th><th class="num">Last period net</th></tr>
 {% for p in pools %}<tr>
   <td><a href="/pools/{{ p.id }}">{{ p.name }}</a></td>
+  <td>{{ p.manager_name or "" }}</td>
+  <td>{{ p.category or "" }}</td>
   <td>{% if p.unitized %}<span class="badge accent">Unitized</span>{% else %}<span class="badge">Ownership %</span>{% endif %}</td>
   <td class="num">{{ p.funds }}</td>
   <td>{{ p.period_end or "Not valued yet" }}</td>
