@@ -3,6 +3,20 @@
 {% block body %}
 <div class="head"><div><h1>{{ fund.number }} {{ fund.name }}</h1><div class="sub">{{ RESTRICTIONS[fund.restriction] }}{% if fund.pool %} · invested in {{ fund.pool }}{% endif %}</div></div>
   <div class="actions"><a class="btn ghost" href="/funds/{{ fund.id }}/edit">Edit fund</a><a class="btn" href="/gifts/new">Record a gift</a></div></div>
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat"><div class="label">Value in pool</div><div class="value hero">{% if value %}{{ value.closing_balance|money }}{% else %}—{% endif %}</div><div class="note">{% if value %}{{ value.ownership|pct }} of {{ fund.pool }} at {{ value.period_end }}{% else %}Not valued yet{% endif %}</div></div>
+  <div class="stat"><div class="label">Lifetime gifts</div><div class="value">{{ stats.total_gifts|money }}</div><div class="note">{{ gifts|length }} gift{{ "" if gifts|length == 1 else "s" }} from {{ donors|length }} donor{{ "" if donors|length == 1 else "s" }}</div></div>
+  <div class="stat"><div class="label">Investment return</div><div class="value">{{ stats.growth|signed }}</div><div class="note">income and gains net of fees, all periods</div></div>
+  <div class="stat"><div class="label">Spendable at policy</div><div class="value">{% if stats.spend is not none %}{{ stats.spend|money }}{% else %}—{% endif %}</div><div class="note">{{ fund.spend_rate|pct }} of current value{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %}</div></div>
+</div>
+{% if charts.value %}<div class="grid cols-3-1">
+  <div class="panel"><h2>Value over time</h2><p class="chart-sub">The fund's value in its pool each period against the gifts it has received</p>{{ charts.value }}</div>
+  <div class="panel"><h2>Gifts by donor</h2><p class="chart-sub">Each donor's share of lifetime gifts</p>{{ charts.donors }}{% include "_donor_table.html" %}</div>
+</div>
+<div class="panel"><h2>What changed the value</h2><p class="chart-sub">Gifts and investment return above the line; distributions and losses below</p>{{ charts.change }}
+<details class="tableview"><summary>Show as a table</summary><table><tr><th>Period end</th><th class="num">Beginning</th><th class="num">Gifts</th><th class="num">Investment return</th><th class="num">Distributions</th><th class="num">Ending</th><th class="num">Gifts to date</th><th class="num">Ownership</th></tr>
+{% for p in periods %}<tr><td>{{ p.period_end }}</td><td class="num">{{ p.opening_balance|money }}</td><td class="num">{{ p.contributions|money }}</td><td class="num">{{ p.gain|signed }}</td><td class="num">{{ p.distributions|money }}</td><td class="num">{{ p.closing_balance|money }}</td><td class="num">{{ p.gifts_to_date|money }}</td><td class="num">{{ p.ownership|pct }}</td></tr>{% endfor %}</table></details></div>
+{% elif donors %}<div class="panel"><h2>Gifts by donor</h2><p class="chart-sub">Each donor's share of lifetime gifts. Value charts appear after the fund's pool is valued.</p>{{ charts.donors }}{% include "_donor_table.html" %}</div>{% endif %}
 <div class="grid cols-2">
 <div class="panel"><h2>Fund details</h2><dl class="facts">
   <dt>Restriction</dt><dd>{{ RESTRICTIONS[fund.restriction] }}</dd>
