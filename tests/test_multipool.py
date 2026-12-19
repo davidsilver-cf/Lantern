@@ -223,3 +223,30 @@ def test_distribution_from_default_mix_or_one_pool(conn, monkeypatch):
             (p["Pool 3"]["id"], p["Pool 3"]["id"], D("1000.00"))]
         page = client.get("/distributions").text
         assert "Pool 1, Pool 3" in page and "Default allocation" in page
+
+
+@needs_db
+def test_start_of_period_buy_in_vs_average_daily_balance(conn):
+    p3 = pools(conn)["Pool 3"]
+    f1, f2 = [r["id"] for r in staff.rows(conn, "SELECT id FROM fund ORDER BY number LIMIT 2")]
+    for f in (f1, f2):
+        allocations.set_fund_mix(conn, f, {p3["id"]: D("100")})
+    ada = conn.execute("INSERT INTO donor (name) VALUES ('Ada') RETURNING id").fetchone()[0]
+
+    def gift(fund, when, amount):
+        gid = conn.execute("INSERT INTO gift (donor_id, fund_id, gift_date, amount, method) "
+                           "VALUES (%s, %s, %s, %s, 'check') RETURNING id", (ada, fund, when, amount)).fetchone()[0]
+        allocations.set_gift_slices(conn, gid, D(amount), {p3["id"]: D("100")}, custom=False)
+
+    gift(f1, date(2026, 1, 1), "1000")
+    save_valuation(conn, staff.one(conn, "SELECT * FROM pool WHERE id = %s", (p3["id"],)), date(2026, 1, 31), "1000")
+    gift(f2, date(2026, 2, 15), "1000")   # arrives halfway through February
+    pool = staff.one(conn, "SELECT * FROM pool WHERE id = %s", (p3["id"],))
+    adb, _ = staff.compute_valuation(conn, pool, date(2026, 2, 28), D("2100"))
+    conn.execute("UPDATE pool SET share_method = 'start' WHERE id = %s", (p3["id"],))
+    pool = staff.one(conn, "SELECT * FROM pool WHERE id = %s", (p3["id"],))
+    start, _ = staff.compute_valuation(conn, pool, date(2026, 2, 28), D("2100"))
+    share = lambda r, f: next(a.gain for a in r.allocations if a.fund_id == f)
+    assert start.daily is None and adb.daily is not None
+    assert share(start, f2) == D("50.00")           # bought in at the previous valuation: half the $100 gain
+    assert share(adb, f2) < share(start, f2)         # by ADB it only counts from Feb 15

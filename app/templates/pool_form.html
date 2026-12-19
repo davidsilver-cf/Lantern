@@ -12,6 +12,9 @@
     {% for v in vendors %}<option value="{{ v.id }}" {{ 'selected' if form.manager_vendor_id == v.id|string }}>{{ v.name }}{% if v.status == 'INACTIVE' %} (inactive){% endif %}</option>{% endfor %}
     </select></label>
   {% if not vendors %}<p class="hint muted" style="margin-top:-6px">No Campfire vendors copied yet. Use “Get vendors from Campfire” on the right.</p>{% endif %}
+  {% if not pool.unitized %}<label>How results are shared <span class="hint">How this ownership-% pool splits each period's income, gains and fees among its funds, and each fund among its donors. Unitized pools always buy shares at the previous valuation's NAV.</span>
+    <select name="share_method">{% for k, v in SHARE_METHODS.items() %}<option value="{{ k }}" {{ 'selected' if (form.share_method or 'adb') == k }}>{{ v }}</option>{% endfor %}</select></label>
+  {% else %}<input type="hidden" name="share_method" value="{{ form.share_method or 'adb' }}">{% endif %}
   <label>Category <span class="hint">Morningstar category, such as Large Blend. Pick one or type your own</span>
     <input name="category" list="categories" value="{{ form.category }}" maxlength="80"></label>
   <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>

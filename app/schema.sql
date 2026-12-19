@@ -331,3 +331,9 @@ ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAUL
 
 -- A distribution can come from one pool instead of the fund's default mix (Dave, 2026-12-19).
 ALTER TABLE distribution ADD COLUMN IF NOT EXISTS source_pool_id INTEGER REFERENCES pool(id);
+
+-- How a non-unitized pool shares each period's results among its funds (Dave, 2026-12-19):
+-- adb = average daily balance (money counts from the day it arrives);
+-- start = money that arrives in the period buys in at the previous valuation and counts for the whole period.
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS share_method TEXT NOT NULL DEFAULT 'adb';
+ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS share_method TEXT;

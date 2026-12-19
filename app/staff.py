@@ -923,7 +923,7 @@ def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal,
             flows[f] = pool_math.Flow(c, d)
     first_day = pool_math.period_start(start, period_end, frequency)
     daily = None
-    if not pool["unitized"]:
+    if not pool["unitized"] and pool.get("share_method", "adb") == "adb":
         daily = {f: pool_math.average_daily_balance(opening.get(f, pool_math.Holding()).balance, dated.get(f, []),
                                                     first_day, period_end)
                  for f in sorted(set(opening) | set(flows))}
@@ -1124,7 +1124,12 @@ POOL_CATEGORIES = [
     "Global Allocation", "Multistrategy", "Money Market - Taxable",
 ]
 POOL_DETAIL_FIELDS = ["category", "fund_inception", "share_class_inception", "expense_gross",
-                      "expense_gross_asof", "expense_net", "expense_net_asof", "manager_vendor_id"]
+                      "expense_gross_asof", "expense_net", "expense_net_asof", "manager_vendor_id", "share_method"]
+SHARE_METHODS = {
+    "adb": "Average daily balance: money counts from the day it arrives",
+    "start": "Start of period: money that arrives buys in at the previous valuation and counts for the whole period",
+}
+TEMPLATES.env.globals["SHARE_METHODS"] = SHARE_METHODS
 
 
 def vendor_options(conn) -> tuple[list[dict], dict | None]:
@@ -1227,6 +1232,10 @@ def parse_pool_details(form: dict, vendor_names: dict[int, str]) -> dict:
         raise ValueError("The net expense ratio can't be more than the gross ratio (net is after fee waivers)")
     if out["share_class_inception"] and out["fund_inception"] and out["share_class_inception"] < out["fund_inception"]:
         raise ValueError("The share class can't start before the fund")
+    method = form.get("share_method", "adb") or "adb"
+    if method not in SHARE_METHODS:
+        raise ValueError("Pick how the pool shares its results")
+    out["share_method"] = method
     vid = form.get("manager_vendor_id", "").strip()
     if vid:
         if not vid.isdigit() or int(vid) not in vendor_names:
@@ -1265,7 +1274,7 @@ async def pool_edit(request: Request, pool_id: int):
                    share_class_inception = %(share_class_inception)s, expense_gross = %(expense_gross)s,
                    expense_gross_asof = %(expense_gross_asof)s, expense_net = %(expense_net)s,
                    expense_net_asof = %(expense_net_asof)s, manager_vendor_id = %(manager_vendor_id)s,
-                   manager_name = %(manager_name)s
+                   manager_name = %(manager_name)s, share_method = %(share_method)s
             WHERE id = %(id)s
         """, {**d, "id": pool_id})
     return RedirectResponse(f"/pools/{pool_id}", status_code=303)
@@ -1315,8 +1324,9 @@ def save_valuation(conn, pool_id: int, end: date, frequency: str, mv: Decimal, r
         """, (vid, a.fund_id, a.opening_balance, a.contributions, a.distributions, a.income, a.realized, a.unrealized,
               a.management_fee, a.other_fees, a.units_begin, a.units_new, a.units, a.ownership, a.gain,
               a.closing_balance, a.adb, a.result_share))
-    conn.execute("UPDATE pool_valuation SET period_start = %s, period_days = %s WHERE id = %s",
-                 (result.period_start, (end - result.period_start).days + 1, vid))
+    conn.execute("UPDATE pool_valuation SET period_start = %s, period_days = %s, share_method = %s WHERE id = %s",
+                 (result.period_start, (end - result.period_start).days + 1,
+                  None if result.total_units is not None else ("adb" if result.daily else "start"), vid))
     for fund_id, db_ in (result.daily or {}).items():
         for seq, st in enumerate(db_.stretches, 1):
             conn.execute("""
