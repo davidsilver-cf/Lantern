@@ -228,3 +228,17 @@ table.mix { max-width: 560px; }
 table.mix input.pct { width: 110px; text-align: right; }
 table.mix input.pct[readonly] { background: var(--chip); color: var(--muted); }
 #mix-total.bad { color: var(--bad); font-weight: 600; }
+
+/* Rollforward report */
+.rf-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 14px; }
+.rf-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.rf-form input[type=date] { width: 160px; }
+.rf-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-left: 6px; }
+.rf-presets a { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--chip); color: var(--ink); text-decoration: none; }
+.rf-presets a.on { background: var(--btn); color: var(--btn-ink); }
+table.rf td .hint { font-size: 11px; margin-top: 2px; }
+table.rf th { white-space: normal; vertical-align: bottom; }
+table.rf td.num { white-space: nowrap; }
+.wide table.rf th, .wide table.rf td { padding: 7px 5px; font-size: 12px; }
+.wide table.rf th { font-size: 10px; }
+table.rf td:first-child { white-space: normal; min-width: 150px; }

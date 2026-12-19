@@ -29,6 +29,7 @@ from . import vendors as vendor_sync
 from . import coa
 from . import journals
 from . import reports
+from . import rollforward
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -244,6 +245,80 @@ def dashboard(request: Request):
                   by_fund=by_fund, connected=connected)
 
 
+# ---------- rollforward ----------
+
+RF_SUB = {
+    "pool": "The pool from one date to another.",
+    "fund": "The fund's position in each pool from one date to another.",
+    "donor": "The donor's share of each fund they gave to, across the fund's pools, from one date to another.",
+}
+RF_EMPTY = {
+    "pool": "No valuations yet.",
+    "fund": "The fund isn't in a pool yet.",
+    "donor": "No gifts yet.",
+}
+
+
+def rollforward_lines(conn, kind: str, key, start: date, end: date) -> list:
+    if kind == "pool":
+        return rollforward.for_pool(conn, key, start, end)
+    if kind == "fund":
+        return rollforward.for_fund(conn, key, start, end)
+    return rollforward.for_donor(conn, key, start, end)
+
+
+def rollforward_ctx(request: Request, conn, kind: str, key, base: str, today: date | None = None) -> dict:
+    """The rollforward panel for a pool, fund or donor page; dates come from ?rf_start= and ?rf_end=."""
+    today = today or date.today()
+    fy_month = fy_end_month(conn)
+    start, end, error = rollforward.parse_range(request.query_params.get("rf_start"),
+                                                request.query_params.get("rf_end"), today, fy_month)
+    lines = rollforward_lines(conn, kind, key, start, end)
+    ctx = rollforward.report(lines, start, end, None if kind == "pool" else "Total")
+    ctx.update(base=base, csv=f"{base}/rollforward.csv", presets=rollforward.presets(today, fy_month), error=error,
+               label={"pool": "Pool", "fund": "Pool", "donor": "Fund"}[kind], sub=RF_SUB[kind], empty=RF_EMPTY[kind])
+    return ctx
+
+
+def rollforward_csv(conn, kind: str, key, name: str, start: str | None, end: str | None) -> Response:
+    import csv
+    import io
+
+    s, e, error = rollforward.parse_range(start, end, date.today(), fy_end_month(conn))
+    if error:
+        raise HTTPException(400, error)
+    lines = rollforward_lines(conn, kind, key, s, e)
+    total = rollforward.add_up("Total", lines) if kind != "pool" and len(lines) > 1 else None
+    buf = io.StringIO()
+    out = csv.writer(buf)
+    out.writerow([{"pool": "Pool", "fund": "Pool", "donor": "Fund"}[kind]] + rollforward.CSV_HEADER[1:])
+    out.writerows(rollforward.csv_rows(lines, total))
+    slug = "".join(ch if ch.isalnum() else "-" for ch in name.lower()).strip("-")
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="rollforward-{slug}-{s}-{e}.csv"'})
+
+
+@staff.get("/pools/{pool_id}/rollforward.csv")
+def pool_rollforward_csv(request: Request, pool_id: int, start: str | None = None, end: str | None = None):
+    with db(request) as conn:
+        pool = one(conn, "SELECT * FROM pool WHERE id = %s", (pool_id,))
+        return rollforward_csv(conn, "pool", pool, pool["name"], start, end)
+
+
+@staff.get("/funds/{fund_id}/rollforward.csv")
+def fund_rollforward_csv(request: Request, fund_id: int, start: str | None = None, end: str | None = None):
+    with db(request) as conn:
+        fund = one(conn, "SELECT * FROM fund WHERE id = %s", (fund_id,))
+        return rollforward_csv(conn, "fund", fund_id, f'{fund["number"]} {fund["name"]}', start, end)
+
+
+@staff.get("/donors/{donor_id}/rollforward.csv")
+def donor_rollforward_csv(request: Request, donor_id: int, start: str | None = None, end: str | None = None):
+    with db(request) as conn:
+        donor = one(conn, "SELECT * FROM donor WHERE id = %s", (donor_id,))
+        return rollforward_csv(conn, "donor", donor_id, donor["name"], start, end)
+
+
 # ---------- funds ----------
 
 def fy_end_month(conn) -> int:
@@ -322,6 +397,7 @@ def fund_detail(request: Request, fund_id: int):
         tx = transactions(conn, fund_ids=[fund_id])
         policy, spend = fund_spending(conn, fund)
         fy_month = fy_end_month(conn)
+        rf = rollforward_ctx(request, conn, "fund", fund_id, f"/funds/{fund_id}")
     s = charts.SERIES
     labels = [period_label(p["period_end"], p["frequency"]) for p in periods]
     by_donor: dict[int, dict] = {}
@@ -359,7 +435,7 @@ def fund_detail(request: Request, fund_id: int):
     return render(request, "fund_detail.html", nav="funds", fund=fund, gifts=gifts,
                   dists=dists, pledges=open_pledges, value=value, mix=mix, positions=positions,
                   periods=periods, charts=fund_charts, donors=donors, stats=stats,
-                  tx=tx, tx_scope="fund", policy=policy, spend=spend,
+                  tx=tx, tx_scope="fund", policy=policy, spend=spend, rf=rf,
                   policy_text=policy.describe(fy_month))
 
 
@@ -508,13 +584,14 @@ def donor_detail(request: Request, donor_id: int):
             SELECT p.*, f.number || ' ' || f.name AS fund FROM pledge p JOIN fund f ON f.id = p.fund_id
             WHERE p.donor_id = %s ORDER BY p.pledge_date DESC
         """, (donor_id,))
+        rf = rollforward_ctx(request, conn, "donor", donor_id, f"/donors/{donor_id}")
     total = sum((g["amount"] for g in gifts), Decimal(0))
     years = reports.by_year(gifts, "calendar", 12)
     chart_years = list(reversed(years))[-10:]
     year_chart = charts.bar_columns([y["label"] for y in chart_years], [y["total"] for y in chart_years],
                                     "Given", h=200) if years else None
     return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=gifts,
-                  pledges=donor_pledges, total=total, years=years, year_chart=year_chart)
+                  pledges=donor_pledges, total=total, years=years, year_chart=year_chart, rf=rf)
 
 
 # ---------- gifts ----------
@@ -1013,7 +1090,8 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
                   import_error=import_error, claude_reader=stmt.claude_available(),
                   charts=pool_charts(pool, history, holdings) if history else None,
                   tx=transactions(conn, fund_ids=[f["id"] for f in funds_in], pool_id=pool_id), tx_scope="pool",
-                  accounts=pool_accounts(conn, pool_id))
+                  accounts=pool_accounts(conn, pool_id),
+                  rf=rollforward_ctx(request, conn, "pool", pool, f"/pools/{pool_id}"))
 
 
 @staff.get("/pools/{pool_id}", response_class=HTMLResponse)

@@ -1,6 +1,5 @@
 {% extends "base.html" %}{% from "_pool.html" import summary, funds_table, adb_trail %}
-{% block title %}{{ pool.name }}{% include "_transactions.html" %}
-{% endblock %}
+{% block title %}{{ pool.name }}{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ pool.name }}</h1><div class="sub">{% if pool.unitized %}Unitized: contributions buy new shares at the beginning NAV per share, and each fund owns its shares over total shares{% else %}Ownership %: each fund owns its balance over the pool total{% endif %}</div></div><div><a class="btn ghost" href="/pools/{{ pool.id }}/edit">Edit details</a></div></div>
 <div class="panel"><h2>Details</h2>
@@ -37,6 +36,7 @@
 </div>
 <p class="muted" style="margin:-6px 0 18px;font-size:12px">The valuation history table at the bottom of the page has every number in these charts.</p>
 {% endif %}
+{% include "_rollforward.html" %}
 
 <div class="panel"><h2>Import a statement</h2>
 <p class="muted">Upload the custodian or manager statement PDF. Lantern reads the period and the valuation fields into the form below for you to check. Nothing is saved until you press Save valuation.</p>
