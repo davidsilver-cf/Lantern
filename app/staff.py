@@ -26,6 +26,7 @@ from . import spending
 from . import statements as stmt
 from . import vendors as vendor_sync
 from . import coa
+from . import reports
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -486,8 +487,12 @@ def donor_detail(request: Request, donor_id: int):
             WHERE p.donor_id = %s ORDER BY p.pledge_date DESC
         """, (donor_id,))
     total = sum((g["amount"] for g in gifts), Decimal(0))
+    years = reports.by_year(gifts, "calendar", 12)
+    chart_years = list(reversed(years))[-10:]
+    year_chart = charts.bar_columns([y["label"] for y in chart_years], [y["total"] for y in chart_years],
+                                    "Given", h=200) if years else None
     return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=gifts,
-                  pledges=donor_pledges, total=total)
+                  pledges=donor_pledges, total=total, years=years, year_chart=year_chart)
 
 
 # ---------- gifts ----------
@@ -574,7 +579,8 @@ def gift_receipt(request: Request, gift_id: int):
             FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
             WHERE g.id = %s
         """, (gift_id,))
-    return render(request, "receipt.html", nav="gifts", gift=gift)
+        head = letterhead(conn)
+    return render(request, "receipt.html", nav="gifts", gift=gift, letterhead=head)
 
 
 # ---------- pledges ----------
@@ -1522,6 +1528,165 @@ def accounts_csv(request: Request):
             out.writerow([r["number"], r["name"], r["account_type"], f'{r["label"]} for {r["pool"]}'])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="lantern-accounts.csv"'})
+
+
+# ---------- reports ----------
+
+LETTERHEAD_KEYS = ("org_name", "org_address", "org_tax_id")
+
+
+def letterhead(conn) -> dict:
+    found = {r["key"]: r["value"] for r in rows(
+        conn, "SELECT key, value FROM app_setting WHERE key = ANY(%s)", (list(LETTERHEAD_KEYS),))}
+    return {k: found.get(k, "") for k in LETTERHEAD_KEYS}
+
+
+def report_gifts(conn, start: date | None = None, end: date | None = None, donor_id: int | None = None) -> list[dict]:
+    return rows(conn, """
+        SELECT g.id, g.gift_date, g.amount, g.method, g.stock_symbol, g.stock_shares, g.receipt_number,
+               g.pledge_id, g.donor_id, d.name AS donor, g.fund_id, f.number || ' ' || f.name AS fund
+        FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+        WHERE (%(start)s::date IS NULL OR g.gift_date >= %(start)s)
+          AND (%(end)s::date IS NULL OR g.gift_date <= %(end)s)
+          AND (%(donor)s::int IS NULL OR g.donor_id = %(donor)s)
+        ORDER BY g.gift_date, g.id
+    """, {"start": start, "end": end, "donor": donor_id})
+
+
+def statement_for(conn, donor: dict, year: int) -> dict:
+    """A donor's year-end giving statement: calendar-year gifts, fund totals, open pledges."""
+    start, end = reports.year_bounds(year, "calendar", 12)
+    gifts = report_gifts(conn, start, end, donor["id"])
+    funds: dict[str, Decimal] = {}
+    for g in gifts:
+        funds[g["fund"]] = funds.get(g["fund"], Decimal(0)) + g["amount"]
+    open_pledges = []
+    for p in rows(conn, """
+        SELECT p.id, p.pledge_date, p.total_amount, f.number || ' ' || f.name AS fund,
+               coalesce((SELECT sum(amount) FROM gift g WHERE g.pledge_id = p.id AND g.gift_date <= %s), 0) AS paid
+        FROM pledge p JOIN fund f ON f.id = p.fund_id
+        WHERE p.donor_id = %s AND p.pledge_date <= %s AND p.status <> 'cancelled'
+        ORDER BY p.pledge_date
+    """, (end, donor["id"], end)):
+        balance = reports.pledge_position(p["total_amount"], p["paid"])
+        if balance > 0:
+            open_pledges.append({**p, "balance": balance})
+    return {"donor": donor, "year": year, "start": start, "end": end, "gifts": gifts,
+            "total": sum((g["amount"] for g in gifts), Decimal(0)),
+            "funds": sorted(funds.items(), key=lambda kv: (-kv[1], kv[0])), "pledges": open_pledges}
+
+
+def statement_years(conn, donor_id: int | None = None) -> list[int]:
+    found = [r["y"] for r in rows(conn, """
+        SELECT DISTINCT extract(year FROM gift_date)::int AS y FROM gift
+        WHERE %s::int IS NULL OR donor_id = %s ORDER BY y DESC
+    """, (donor_id, donor_id))]
+    return found or [date.today().year]
+
+
+@staff.get("/donors/{donor_id}/statement", response_class=HTMLResponse)
+def donor_statement(request: Request, donor_id: int, year: int | None = None):
+    with db(request) as conn:
+        donor = one(conn, "SELECT * FROM donor WHERE id = %s", (donor_id,))
+        years = statement_years(conn, donor_id)
+        chosen = year or years[0]
+        statement = statement_for(conn, donor, chosen)
+        head = letterhead(conn)
+    return render(request, "statement.html", nav="donors", statements=[statement], year=chosen,
+                  years=sorted(set(years) | {chosen}, reverse=True), letterhead=head, donor=donor,
+                  issued=date.today())
+
+
+@staff.get("/reports/statements", response_class=HTMLResponse)
+def statements_batch(request: Request, year: int | None = None):
+    with db(request) as conn:
+        years = statement_years(conn)
+        chosen = year or years[0]
+        start, end = reports.year_bounds(chosen, "calendar", 12)
+        donors_in_year = rows(conn, """
+            SELECT DISTINCT d.* FROM donor d JOIN gift g ON g.donor_id = d.id
+            WHERE g.gift_date BETWEEN %s AND %s ORDER BY d.name
+        """, (start, end))
+        statements = [statement_for(conn, d, chosen) for d in donors_in_year]
+        head = letterhead(conn)
+    return render(request, "statement.html", nav="reports", statements=statements, year=chosen,
+                  years=sorted(set(years) | {chosen}, reverse=True), letterhead=head, donor=None,
+                  issued=date.today())
+
+
+def giving_summary(conn, basis: str, span: int, today: date | None = None) -> dict:
+    fy_end = fy_end_month(conn)
+    years = reports.recent_years(today or date.today(), basis, fy_end, span)
+    start, _ = reports.year_bounds(years[0], basis, fy_end)
+    _, end = reports.year_bounds(years[-1], basis, fy_end)
+    gifts = report_gifts(conn, start, end)
+    donors_grid = reports.grid(gifts, years, basis, fy_end, "donor_id", "donor")
+    funds_grid = reports.grid(gifts, years, basis, fy_end, "fund_id", "fund")
+    return {"basis": basis, "span": span, "fy_end": fy_end, "years": years, "start": start, "end": end,
+            "labels": {y: reports.year_label(y, basis, fy_end) for y in years},
+            "donors": donors_grid, "funds": funds_grid,
+            "donor_count": len(donors_grid.rows)}
+
+
+def summary_args(basis: str, years: int) -> tuple[str, int]:
+    return (basis if basis in reports.BASES else "calendar"), (years if years in (3, 5, 10) else 5)
+
+
+@staff.get("/reports", response_class=HTMLResponse)
+def reports_page(request: Request, basis: str = "calendar", years: int = 5):
+    basis, span = summary_args(basis, years)
+    with db(request) as conn:
+        summary = giving_summary(conn, basis, span)
+        head = letterhead(conn)
+        stmt_years = statement_years(conn)
+    fg = summary["funds"]
+    top = fg.rows[:7]
+    series = [charts.Series(r["name"], charts.SERIES[i], [r["by_year"][y] for y in summary["years"]])
+              for i, r in enumerate(top)]
+    rest = fg.rows[7:]
+    if rest:
+        series.append(charts.Series("Other funds", charts.OTHER,
+                                    [sum((r["by_year"][y] for r in rest), Decimal(0)) for y in summary["years"]]))
+    chart = charts.stacked_columns([summary["labels"][y] for y in summary["years"]], series,
+                                   "Gifts by fund", total_name="Total given")
+    return render(request, "reports.html", nav="reports", s=summary, chart=chart, letterhead=head,
+                  stmt_years=stmt_years, BASES=reports.BASES)
+
+
+@staff.get("/reports/giving.csv")
+def reports_csv(request: Request, basis: str = "calendar", years: int = 5, by: str = "donor"):
+    import csv
+    import io
+
+    basis, span = summary_args(basis, years)
+    with db(request) as conn:
+        summary = giving_summary(conn, basis, span)
+    g = summary["funds"] if by == "fund" else summary["donors"]
+    buf = io.StringIO()
+    out = csv.writer(buf)
+    out.writerow(["Fund" if by == "fund" else "Donor"] + [summary["labels"][y] for y in summary["years"]]
+                 + ["Total", "Gifts"])
+    for r in g.rows:
+        out.writerow([r["name"]] + [f'{r["by_year"][y]:.2f}' for y in summary["years"]]
+                     + [f'{r["total"]:.2f}', r["count"]])
+    out.writerow(["Total"] + [f"{g.col_totals[y]:.2f}" for y in summary["years"]] + [f"{g.total:.2f}", g.count])
+    name = f'giving-by-{"fund" if by == "fund" else "donor"}-{basis}-{summary["labels"][summary["years"][0]]}' \
+           f'-{summary["labels"][summary["years"][-1]]}.csv'
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@staff.post("/reports/letterhead")
+def letterhead_save(request: Request, org_name: str = Form(""), org_address: str = Form(""),
+                    org_tax_id: str = Form("")):
+    values = {"org_name": org_name.strip(), "org_address": org_address.strip(), "org_tax_id": org_tax_id.strip()}
+    with db(request) as conn:
+        for key, value in values.items():
+            conn.execute("""
+                INSERT INTO app_setting (key, value) VALUES (%s, %s)
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+            """, (key, value))
+    return RedirectResponse("/reports#letterhead", status_code=303)
 
 
 # ---------- Campfire connection ----------

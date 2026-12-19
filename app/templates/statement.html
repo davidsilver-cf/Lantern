@@ -1,0 +1,36 @@
+{% extends "base.html" %}{% from "_letterhead.html" import head %}
+{% block title %}{% if donor %}{{ donor.name }} · {{ year }} giving statement{% else %}{{ year }} giving statements{% endif %}{% endblock %}
+{% block body %}
+<div class="head noprint"><div><h1>{% if donor %}{{ year }} giving statement{% else %}{{ year }} giving statements{% endif %}</h1>
+  <div class="sub">{% if donor %}{{ donor.name }} · {% else %}{{ statements|length }} donor{{ "" if statements|length == 1 else "s" }} gave in {{ year }} · one statement per page · {% endif %}Print or save as PDF from your browser</div></div>
+  <div class="actions">
+    <form method="get" class="inline"><select name="year" aria-label="Year" onchange="this.form.submit()">{% for y in years %}<option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}</select><noscript><button class="btn ghost">Show</button></noscript></form>
+    {% if donor %}<a class="btn ghost" href="/donors/{{ donor.id }}">Back to donor</a>{% else %}<a class="btn ghost" href="/reports">Back to reports</a>{% endif %}
+    <button class="btn" onclick="window.print()">Print</button></div></div>
+{% if not letterhead.org_name %}<div class="callout noprint">Statements have no letterhead yet. Add your organization's name, address and tax ID under <a href="/reports#letterhead">Reports › Letterhead</a>.</div>{% endif %}
+{% if not statements %}<div class="panel"><p class="muted">No gifts in {{ year }}.</p></div>{% endif %}
+{% for st in statements %}
+<div class="receipt statement">
+  {{ head(letterhead) }}
+  <h1>{{ st.year }} giving statement</h1>
+  <p class="muted">Gifts received {{ st.start.strftime("%B %-d, %Y") }} to {{ st.end.strftime("%B %-d, %Y") }} · issued {{ issued.strftime("%B %-d, %Y") }}</p>
+  <p><b>{{ st.donor.name }}</b>{% if st.donor.address %}<br><span style="white-space:pre-line">{{ st.donor.address }}</span>{% endif %}</p>
+  {% if st.gifts %}
+  <p>Thank you for your generosity. Your gifts in {{ st.year }} totaled <b>{{ st.total|money }}</b>.</p>
+  <table class="stmt"><tr><th>Date</th><th>Receipt</th><th>Fund</th><th>Gift</th><th class="num">Amount</th></tr>
+  {% for g in st.gifts %}<tr><td>{{ g.gift_date.strftime("%b %-d, %Y") }}</td><td>{{ g.receipt_number or "" }}</td><td>{{ g.fund }}</td>
+    <td>{{ METHODS[g.method] }}{% if g.method == 'stock' %}: {{ g.stock_shares|round(4) }} sh {{ g.stock_symbol }}{% endif %}{% if g.pledge_id %} · pledge payment{% endif %}</td>
+    <td class="num">{{ g.amount|money }}</td></tr>{% endfor %}
+  <tr class="total"><td colspan="4">Total for {{ st.year }}</td><td class="num">{{ st.total|money }}</td></tr></table>
+  {% if st.funds|length > 1 %}<h2 style="margin-top:20px">By fund</h2>
+  <table class="stmt">{% for name, amount in st.funds %}<tr><td>{{ name }}</td><td class="num">{{ amount|money }}</td></tr>{% endfor %}</table>{% endif %}
+  {% else %}<p>We have no gifts from you on record for {{ st.year }}.</p>{% endif %}
+  {% if st.pledges %}<h2 style="margin-top:20px">Open pledges at {{ st.end.strftime("%B %-d, %Y") }}</h2>
+  <table class="stmt"><tr><th>Pledged</th><th>Fund</th><th class="num">Pledge</th><th class="num">Paid</th><th class="num">Balance</th></tr>
+  {% for p in st.pledges %}<tr><td>{{ p.pledge_date.strftime("%b %-d, %Y") }}</td><td>{{ p.fund }}</td><td class="num">{{ p.total_amount|money }}</td><td class="num">{{ p.paid|money }}</td><td class="num">{{ p.balance|money }}</td></tr>{% endfor %}</table>
+  <p class="muted">Pledge balances are shown for your information. Only payments received count as gifts in the year they were paid.</p>{% endif %}
+  <p>No goods or services were provided in exchange for these contributions. For gifts of stock, the amount shown is the fair value on the date of the gift.</p>
+  <p class="muted">Please keep this statement for your tax records.</p>
+</div>
+{% endfor %}
+{% endblock %}
