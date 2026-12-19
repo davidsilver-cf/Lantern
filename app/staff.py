@@ -1446,18 +1446,19 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
         else:
             # Each gift belongs to the first valuation on or after its date.
             gifts = rows(conn, """
-                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, sum(gp.amount) AS amount
+                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, g.gift_date,
+                       sum(gp.amount) AS amount
                 FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
                 JOIN donor d ON d.id = g.donor_id
                 JOIN LATERAL (SELECT id FROM pool_valuation v
                               WHERE v.pool_id = %s AND v.period_end >= g.gift_date
                               ORDER BY v.period_end LIMIT 1) v ON TRUE
                 WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
-                GROUP BY g.fund_id, g.donor_id, d.name, v.id
+                GROUP BY g.fund_id, g.donor_id, d.name, v.id, g.gift_date
             """, (pool_id, pool_id, val["period_end"], fund_ids))
             history = rows(conn, """
-                SELECT a.*, v.id AS valuation_id FROM pool_allocation a
-                JOIN pool_valuation v ON v.id = a.valuation_id
+                SELECT a.*, v.id AS valuation_id, v.period_start, v.period_end, v.share_method AS method
+                FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
                 WHERE v.pool_id = %s AND v.period_end <= %s ORDER BY v.period_end
             """, (pool_id, val["period_end"]))
     donor_rows = []
@@ -1469,15 +1470,20 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
             bought = {g["donor_id"]: g["weight"] for g in gifts if g["fund_id"] == a["fund_id"]}
             shares = pool_math.donor_shares(a["closing_balance"], a["gain"], bought)
         else:
-            # Percent ownership of the fund, rolled forward valuation by valuation.
-            periods = [
-                pool_math.FundPeriod(
+            # Percent ownership of the fund, rolled forward valuation by valuation. In a pool that
+            # shares by average daily balance, donors share each period's result the same way.
+            periods = []
+            for h in (h for h in history if h["fund_id"] == a["fund_id"]):
+                mine = [g for g in gifts if g["fund_id"] == a["fund_id"] and g["valuation_id"] == h["valuation_id"]]
+                totals: dict[int, Decimal] = {}
+                dated: dict[int, list] = {}
+                for g in mine:
+                    totals[g["donor_id"]] = totals.get(g["donor_id"], Decimal(0)) + g["amount"]
+                    dated.setdefault(g["donor_id"], []).append((g["gift_date"], g["amount"]))
+                by_adb = h["method"] != "start" and h["period_start"] is not None
+                periods.append(pool_math.FundPeriod(
                     h["opening_balance"], h["contributions"], h["distributions"], h["closing_balance"], h["gain"],
-                    {g["donor_id"]: g["amount"] for g in gifts
-                     if g["fund_id"] == a["fund_id"] and g["valuation_id"] == h["valuation_id"]},
-                )
-                for h in history if h["fund_id"] == a["fund_id"]
-            ]
+                    totals, dated if by_adb else None, h["period_start"], h["period_end"]))
             shares = pool_math.fund_ownership(periods)
         for d, (share, gain, value) in sorted(shares.items(), key=lambda kv: -kv[1][2]):
             row = {"fund": a["fund"], "donor_id": d, "donor": names[d], "share": share, "gain": gain, "value": value}
