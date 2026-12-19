@@ -113,3 +113,9 @@ details.tableview summary { cursor: pointer; color: var(--muted); font-size: 12p
 tr.total td { font-weight: 600; border-top: 1px solid var(--line); }
 .tx .tabs label { display: inline-flex; flex-direction: row; align-items: center; gap: 0; font-size: 14px; }
 .tx .tabs .count { display: inline-block; width: auto; }
+
+/* Logo */
+nav.side .brand { display: flex; align-items: center; gap: 10px; }
+nav.side .brand img { border-radius: 7px; display: block; }
+.login-logo { display: block; margin: 0 0 8px -6px; }
+nav.side .brand .word { color: #fff; }
