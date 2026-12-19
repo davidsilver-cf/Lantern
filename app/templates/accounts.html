@@ -1,5 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Account setup{% endblock %}
+{% block title %}Account setup<div class="panel" id="letterhead" style="max-width:640px"><h2>Letterhead</h2>
+  <p class="muted">Printed at the top of every gift receipt and giving statement.</p>
+  <form method="post" action="/setup/letterhead" class="stack">
+    <label>Organization name<input name="org_name" value="{{ letterhead.org_name }}"></label>
+    <label>Address<textarea name="org_address" rows="3">{{ letterhead.org_address }}</textarea></label>
+    <label>Tax ID (EIN)<input name="org_tax_id" value="{{ letterhead.org_tax_id }}" placeholder="12-3456789"></label>
+    <div><button class="btn">Save letterhead</button></div>
+  </form>
+</div>
+{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Account setup</h1><div class="sub">The Campfire GL account each kind of posting goes to</div></div>
   <div class="actions">
@@ -7,6 +16,7 @@
     {% if connected %}<form method="post" action="/setup/accounts/push" style="display:inline"><button class="btn">Create in Campfire</button></form>{% endif %}
   </div></div>
 {% if saved %}<div class="callout saved">Saved.</div>{% endif %}
+{% if letterhead_saved %}<div class="callout saved">Letterhead saved.</div>{% endif %}
 {% if pushed %}<div class="panel"><h2>Campfire: {{ connected.tenant_name }}</h2>
 <table><tr><th>Number</th><th>Name</th><th>Used for</th><th>Result</th></tr>
 {% for o in pushed %}<tr><td>{{ o.number }}</td><td>{{ o.name }}</td><td class="muted">{{ o.used_for }}</td>
@@ -47,4 +57,13 @@ Leave the number blank for an account you already have.</div>
 {% for label, r, t in restrictions %}<tr><td>{{ label }}</td><td>{{ r.number or "" }} {{ r.name }}</td>
 <td>{% if t and t.campfire_tag_id %}{{ t.tag_name }} <span class="muted">({{ t.campfire_tag_id }})</span>{% else %}<span class="badge">None</span>{% endif %}</td></tr>{% endfor %}
 </table></div>
+<div class="panel" id="letterhead" style="max-width:640px"><h2>Letterhead</h2>
+  <p class="muted">Printed at the top of every gift receipt and giving statement.</p>
+  <form method="post" action="/setup/letterhead" class="stack">
+    <label>Organization name<input name="org_name" value="{{ letterhead.org_name }}"></label>
+    <label>Address<textarea name="org_address" rows="3">{{ letterhead.org_address }}</textarea></label>
+    <label>Tax ID (EIN)<input name="org_tax_id" value="{{ letterhead.org_tax_id }}" placeholder="12-3456789"></label>
+    <div><button class="btn">Save letterhead</button></div>
+  </form>
+</div>
 {% endblock %}

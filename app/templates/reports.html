@@ -26,19 +26,8 @@
 {% for r in dg.rows %}<tr><td><a href="/donors/{{ r.key }}">{{ r.name }}</a></td>{% for y in s.years %}<td class="num">{{ r.by_year[y]|money if r.by_year[y] else "" }}</td>{% endfor %}<td class="num"><b>{{ r.total|money }}</b></td><td class="num">{{ r.count }}</td></tr>{% endfor %}
 <tr class="total"><td><b>Total</b></td>{% for y in s.years %}<td class="num"><b>{{ dg.col_totals[y]|money }}</b></td>{% endfor %}<td class="num"><b>{{ dg.total|money }}</b></td><td class="num"><b>{{ dg.count }}</b></td></tr></table></div>
 {% else %}<p class="muted">No gifts in these years.</p>{% endif %}</div>
-<div class="grid cols-2">
 <div class="panel"><h2>Year-end giving statements</h2>
   <p class="muted">One printable statement per donor for a calendar year: every gift, totals by fund, and open pledge balances. Print them all at once, or open one from a donor's page.</p>
   <form method="get" action="/reports/statements" class="actions"><select name="year" aria-label="Statement year">{% for y in stmt_years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}</select><button class="btn">Open statements</button></form>
-</div>
-<div class="panel" id="letterhead"><h2>Letterhead</h2>
-  <p class="muted">Printed at the top of every gift receipt and giving statement.</p>
-  <form method="post" action="/reports/letterhead" class="stack">
-    <label>Organization name<input name="org_name" value="{{ letterhead.org_name }}"></label>
-    <label>Address<textarea name="org_address" rows="3">{{ letterhead.org_address }}</textarea></label>
-    <label>Tax ID (EIN)<input name="org_tax_id" value="{{ letterhead.org_tax_id }}" placeholder="12-3456789"></label>
-    <div><button class="btn">Save letterhead</button></div>
-  </form>
-</div>
 </div>
 {% endblock %}
