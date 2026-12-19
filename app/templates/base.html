@@ -23,17 +23,14 @@
     <div class="grow"></div>
     <a href="/setup/accounts" class="{{ 'on' if nav == 'accounts' }}">Account setup</a>
     <a href="/settings" class="{{ 'on' if nav == 'settings' }}">Campfire connection</a>
-    <form method="post" action="/logout"><button>Sign out</button></form>
-  </nav>
-  <main>
-  <div class="topbar">
     <div class="theme-switch" role="group" aria-label="Theme" hidden>
       <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
       <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
       <button type="button" data-theme-choice="auto" aria-pressed="false">Auto</button>
     </div>
-  </div>
-  {% block body %}{% endblock %}</main>
+    <form method="post" action="/logout"><button>Sign out</button></form>
+  </nav>
+  <main>{% block body %}{% endblock %}</main>
 </div>
 <script src="/static/charts.js" defer></script>
 </body>
