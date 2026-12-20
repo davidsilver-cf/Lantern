@@ -250,3 +250,23 @@ def test_start_of_period_buy_in_vs_average_daily_balance(conn):
     assert start.daily is None and adb.daily is not None
     assert share(start, f2) == D("50.00")           # bought in at the previous valuation: half the $100 gain
     assert share(adb, f2) < share(start, f2)         # by ADB it only counts from Feb 15
+
+
+@needs_db
+def test_tables_carry_dates_for_the_filter(conn, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    fund = staff.one(conn, "SELECT * FROM fund ORDER BY number LIMIT 1")
+    donor = conn.execute("INSERT INTO donor (name) VALUES ('Ada') RETURNING id").fetchone()[0]
+    conn.execute("INSERT INTO gift (donor_id, fund_id, gift_date, amount, method) VALUES (%s, %s, '2026-03-02', 10, 'check')",
+                 (donor, fund["id"]))
+    monkeypatch.setenv("DATABASE_URL", DB_URL + ("&" if "?" in DB_URL else "?") + "options=-csearch_path%3Dmp_test")
+    for k, v in {"ADMIN_TOKEN": "admin", "TOKEN_ENCRYPTION_KEY": "k", "APP_BASE_URL": "https://lantern.example.com"}.items():
+        monkeypatch.setenv(k, v)
+    with TestClient(app, base_url="https://testserver") as client:
+        client.post("/login", data={"token": "admin"})
+        page = client.get(f"/funds/{fund['id']}").text
+        assert "data-filterable" in page and 'data-date="2026-03-02"' in page and "/static/tables.js" in page
+        assert "data-filterable" in client.get(f"/pools/{fund['pool_id']}").text
+        assert client.get("/static/tables.js").status_code == 200

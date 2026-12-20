@@ -242,3 +242,15 @@ table.rf td.num { white-space: nowrap; }
 .wide table.rf th, .wide table.rf td { padding: 7px 5px; font-size: 12px; }
 .wide table.rf th { font-size: 10px; }
 table.rf td:first-child { white-space: normal; min-width: 150px; }
+
+/* Date filter and paging for long tables */
+.tfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 14px; }
+.tfilter label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+.tfilter input[type=date] { width: auto; padding: 4px 8px; }
+.tfilter-presets { display: inline-flex; gap: 4px; }
+.tfilter-presets button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.tfilter-presets button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+.pager { display: flex; align-items: center; gap: 12px; justify-content: flex-end; margin-top: 10px; }
+.pager:empty { display: none; }
+.pager .btn { padding: 4px 10px; font-size: 13px; }
+tr[hidden] { display: none; }
