@@ -31,9 +31,10 @@
     </div>
     <form method="post" action="/logout"><button>Sign out</button></form>
   </nav>
-  <main>{% block body %}{% endblock %}</main>
+  <main{% block main_attrs %}{% endblock %}>{% block body %}{% endblock %}</main>
 </div>
 <script src="/static/charts.js" defer></script>
 <script src="/static/tables.js" defer></script>
+<script src="/static/collapse.js" defer></script>
 </body>
 </html>

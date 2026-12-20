@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% from "_posted.html" import posted %}
 {% block title %}{{ donor.name }}{% endblock %}
+{% block main_attrs %} data-collapsible="donor"{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ donor.name }}</h1><div class="sub">{{ DONOR_KINDS[donor.kind] }} · {{ total|money }} given</div></div>
   <div class="actions"><a class="btn ghost" href="/donors/{{ donor.id }}/statement">Year-end statement</a><a class="btn ghost" href="/pledges/new?donor_id={{ donor.id }}">New pledge</a><a class="btn" href="/gifts/new?donor_id={{ donor.id }}">Record a gift</a></div></div>

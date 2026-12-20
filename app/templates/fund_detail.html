@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% from "_posted.html" import posted %}
 {% block title %}{{ fund.name }}{% endblock %}
+{% block main_attrs %} data-collapsible="fund"{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ fund.number }} {{ fund.name }}</h1><div class="sub">{{ RESTRICTIONS[fund.restriction] }}{% if mix %} · {% for m in mix %}{{ m.pool }} {{ m.pct|mixpct }}{{ ", " if not loop.last }}{% endfor %}{% endif %}</div></div>
   <div class="actions"><a class="btn ghost" href="/funds/{{ fund.id }}/edit">Edit fund</a><a class="btn" href="/gifts/new">Record a gift</a></div></div>

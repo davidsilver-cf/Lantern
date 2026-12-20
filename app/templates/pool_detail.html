@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% from "_datefilter.html" import date_filter %}{% from "_pool.html" import summary, funds_table, adb_trail %}
 {% block title %}{{ pool.name }}{% endblock %}
+{% block main_attrs %} data-collapsible="pool"{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ pool.name }}</h1><div class="sub">{% if pool.unitized %}Unitized: contributions buy new shares at the beginning NAV per share, and each fund owns its shares over total shares{% else %}Ownership %: each fund owns its balance over the pool total. Results are shared by {{ "average daily balance" if pool.share_method == 'adb' else "balance at the start of the period (new money buys in at the previous valuation)" }}{% endif %}</div></div><div><a class="btn ghost" href="/pools/{{ pool.id }}/edit">Edit details</a></div></div>
 {% if latest %}{% set prev = history[1] if history|length > 1 else none %}{% set invested = history|sum(attribute='net_flows') %}

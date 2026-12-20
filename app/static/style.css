@@ -256,3 +256,13 @@ table.rf td:first-child { white-space: normal; min-width: 150px; }
 tr[hidden] { display: none; }
 /* Grid children may shrink below their content; wide tables scroll inside their panel. */
 .grid > * { min-width: 0; }
+
+/* Minimize / expand panels (static/collapse.js) */
+.min-toggle { float: right; width: 24px; height: 24px; margin: -3px 0 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--muted); font: 600 15px/1 inherit; cursor: pointer; padding: 0; }
+.min-toggle:hover { color: var(--ink); }
+.panel.minimized { padding-bottom: 8px; }
+.panel.minimized > :not(h2) { display: none !important; }
+.panel.minimized > h2 { margin-bottom: 2px; }
+.min-all { display: flex; gap: 12px; justify-content: flex-end; margin: -8px 0 10px; font-size: 12px; }
+.min-all .linkish { background: none; border: 0; padding: 0; color: var(--muted); font: inherit; cursor: pointer; text-decoration: underline; }
+.min-all .linkish:hover { color: var(--ink); }
