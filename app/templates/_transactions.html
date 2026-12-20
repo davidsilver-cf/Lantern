@@ -1,7 +1,8 @@
 {# Transactions with subtabs. Needs tx (from staff.transactions) and tx_scope ("fund" or "pool"). #}
-{% from "_posted.html" import posted %}
+{% from "_posted.html" import posted %}{% from "_datefilter.html" import date_filter %}
 {% set by_fund = tx_scope == "pool" %}
-<div class="panel tx"><h2>Transactions</h2>
+<div class="panel tx" data-filterable><h2>Transactions</h2>
+{{ date_filter() }}
 <input type="radio" name="txtab" id="tx-all" checked><input type="radio" name="txtab" id="tx-don"><input type="radio" name="txtab" id="tx-con"><input type="radio" name="txtab" id="tx-alc">{% if tx_scope == "fund" and spend %}<input type="radio" name="txtab" id="tx-spd">{% endif %}
 <div class="tabs" role="tablist">
   <label for="tx-all">All <span class="count">{{ tx.all|length }}</span></label>
@@ -13,30 +14,30 @@
 
 <div class="tabpane" id="pane-all">
 <p class="chart-sub">Every movement, newest first: donations into {{ "the pool's funds" if by_fund else "the fund" }}, money moved into or out of the pool, and each period's investment result.</p>
-{% if tx.all %}<table><tr><th>Date</th><th>Type</th>{% if by_fund %}<th>Fund</th>{% endif %}<th>Detail</th><th class="num">Amount</th></tr>
-{% for t in tx.all %}<tr><td>{% if t.valuation %}<a href="/pools/{{ t.valuation[0] }}/valuations/{{ t.valuation[1] }}">{{ t.date }}</a>{% else %}{{ t.date }}{% endif %}</td>
+{% if tx.all %}<table data-paged><tr><th>Date</th><th>Type</th>{% if by_fund %}<th>Fund</th>{% endif %}<th>Detail</th><th class="num">Amount</th></tr>
+{% for t in tx.all %}<tr data-date="{{ t.date }}"><td>{% if t.valuation %}<a href="/pools/{{ t.valuation[0] }}/valuations/{{ t.valuation[1] }}">{{ t.date }}</a>{% else %}{{ t.date }}{% endif %}</td>
 <td><span class="badge {{ {'Donation': 'accent', 'Contribution': '', 'Withdrawal': 'warn', 'Allocation': 'ok' if t.amount >= 0 else 'bad'}[t.kind] }}">{{ t.kind }}</span></td>
 {% if by_fund %}<td><a href="/funds/{{ t.fund_id }}">{{ t.fund }}</a></td>{% endif %}<td class="muted">{{ t.detail }}</td><td class="num">{{ t.amount|signed }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No transactions yet.</p>{% endif %}</div>
 
 <div class="tabpane" id="pane-don">
 <p class="chart-sub">Gifts received, with their receipts.</p>
-{% if tx.donations %}<table><tr><th>Date</th><th>Donor</th>{% if by_fund %}<th>Fund</th>{% endif %}<th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
-{% for g in tx.donations %}<tr><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td>{% if by_fund %}<td><a href="/funds/{{ g.fund_id }}">{{ g.fund }}</a></td>{% endif %}<td>{{ METHODS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}
+{% if tx.donations %}<table data-paged><tr><th>Date</th><th>Donor</th>{% if by_fund %}<th>Fund</th>{% endif %}<th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
+{% for g in tx.donations %}<tr data-date="{{ g.gift_date }}"><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td>{% if by_fund %}<td><a href="/funds/{{ g.fund_id }}">{{ g.fund }}</a></td>{% endif %}<td>{{ METHODS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}
 <tr class="total"><td colspan="{{ 5 if by_fund else 4 }}">Total</td><td class="num">{{ tx.donations|sum(attribute='amount')|money }}</td><td></td></tr></table>
 {% else %}<p class="muted">No donations yet.</p>{% endif %}</div>
 
 <div class="tabpane" id="pane-con">
 <p class="chart-sub">Money moved into the pool at each valuation (gifts since the last one) and out of it for approved distributions{% if tx.contributions and tx.contributions[0].unitized %}, with the shares bought at the beginning NAV{% endif %}.</p>
-{% if tx.contributions %}{% set unitized = tx.contributions[0].unitized %}<table><tr><th>Period end</th>{% if by_fund %}<th>Fund</th>{% else %}<th>Pool</th>{% endif %}<th class="num">Contributed</th><th class="num">Withdrawn</th>{% if unitized %}<th class="num">NAV/share</th><th class="num">Shares bought</th>{% endif %}<th class="num">{{ "Shares after" if unitized else "Ownership after" }}</th></tr>
-{% for a in tx.contributions %}<tr><td><a href="/pools/{{ a.pool_id }}/valuations/{{ a.valuation_id }}">{{ a.period_end }}</a></td><td>{% if by_fund %}<a href="/funds/{{ a.fund_id }}">{{ a.fund }}</a>{% else %}<a href="/pools/{{ a.pool_id }}">{{ a.pool }}</a>{% endif %}</td><td class="num">{{ a.contributions|money }}</td><td class="num">{{ a.distributions|money }}</td>{% if unitized %}<td class="num">${{ "%.4f"|format(a.unit_value_begin or 0) }}</td><td class="num">{{ a.units_new|units }}</td>{% endif %}<td class="num">{% if a.unitized %}{{ a.units|units }}{% else %}{{ a.ownership|pct }}{% endif %}</td></tr>{% endfor %}
+{% if tx.contributions %}{% set unitized = tx.contributions[0].unitized %}<table data-paged><tr><th>Period end</th>{% if by_fund %}<th>Fund</th>{% else %}<th>Pool</th>{% endif %}<th class="num">Contributed</th><th class="num">Withdrawn</th>{% if unitized %}<th class="num">NAV/share</th><th class="num">Shares bought</th>{% endif %}<th class="num">{{ "Shares after" if unitized else "Ownership after" }}</th></tr>
+{% for a in tx.contributions %}<tr data-date="{{ a.period_end }}"><td><a href="/pools/{{ a.pool_id }}/valuations/{{ a.valuation_id }}">{{ a.period_end }}</a></td><td>{% if by_fund %}<a href="/funds/{{ a.fund_id }}">{{ a.fund }}</a>{% else %}<a href="/pools/{{ a.pool_id }}">{{ a.pool }}</a>{% endif %}</td><td class="num">{{ a.contributions|money }}</td><td class="num">{{ a.distributions|money }}</td>{% if unitized %}<td class="num">${{ "%.4f"|format(a.unit_value_begin or 0) }}</td><td class="num">{{ a.units_new|units }}</td>{% endif %}<td class="num">{% if a.unitized %}{{ a.units|units }}{% else %}{{ a.ownership|pct }}{% endif %}</td></tr>{% endfor %}
 <tr class="total"><td colspan="2">Total</td><td class="num">{{ tx.contributions|sum(attribute='contributions')|money }}</td><td class="num">{{ tx.contributions|sum(attribute='distributions')|money }}</td>{% if unitized %}<td></td><td class="num">{{ tx.contributions|sum(attribute='units_new')|units }}</td>{% endif %}<td></td></tr></table>
 {% else %}<p class="muted">Nothing has moved into a pool yet. Gifts move in at the next valuation.</p>{% endif %}</div>
 
 <div class="tabpane" id="pane-alc">
 <p class="chart-sub">Each valuation's income, gains, losses and fees, allocated by {{ "shares owned" if (tx.allocations and tx.allocations[0].unitized) else "average daily balance (ownership % before that was added)" }}.</p>
-{% if tx.allocations %}<div class="wide"><table><tr><th>Period end</th>{% if by_fund %}<th>Fund</th>{% else %}<th>Pool</th>{% endif %}<th class="num">Share of results</th><th class="num">Income</th><th class="num">Realized G/L</th><th class="num">Unrealized G/L</th><th class="num">Mgmt fee</th><th class="num">Other fees</th><th class="num">Net gain/loss</th><th class="num">Ending balance</th><th></th></tr>
-{% for a in tx.allocations %}<tr><td><a href="/pools/{{ a.pool_id }}/valuations/{{ a.valuation_id }}">{{ a.period_end }}</a></td><td>{% if by_fund %}<a href="/funds/{{ a.fund_id }}">{{ a.fund }}</a>{% else %}<a href="/pools/{{ a.pool_id }}">{{ a.pool }}</a>{% endif %}</td><td class="num">{{ (a.result_share if a.result_share is not none else a.ownership)|pct }}</td><td class="num">{{ a.income|signed }}</td><td class="num">{{ a.realized_gl|signed }}</td><td class="num">{{ a.unrealized_gl|signed }}</td><td class="num">{{ (-a.management_fee)|signed }}</td><td class="num">{{ (-a.other_fees)|signed }}</td><td class="num"><strong>{{ a.gain|signed }}</strong></td><td class="num">{{ a.closing_balance|money }}</td><td>{{ posted(a.campfire_je_id) }}</td></tr>{% endfor %}
+{% if tx.allocations %}<div class="wide"><table data-paged><tr><th>Period end</th>{% if by_fund %}<th>Fund</th>{% else %}<th>Pool</th>{% endif %}<th class="num">Share of results</th><th class="num">Income</th><th class="num">Realized G/L</th><th class="num">Unrealized G/L</th><th class="num">Mgmt fee</th><th class="num">Other fees</th><th class="num">Net gain/loss</th><th class="num">Ending balance</th><th></th></tr>
+{% for a in tx.allocations %}<tr data-date="{{ a.period_end }}"><td><a href="/pools/{{ a.pool_id }}/valuations/{{ a.valuation_id }}">{{ a.period_end }}</a></td><td>{% if by_fund %}<a href="/funds/{{ a.fund_id }}">{{ a.fund }}</a>{% else %}<a href="/pools/{{ a.pool_id }}">{{ a.pool }}</a>{% endif %}</td><td class="num">{{ (a.result_share if a.result_share is not none else a.ownership)|pct }}</td><td class="num">{{ a.income|signed }}</td><td class="num">{{ a.realized_gl|signed }}</td><td class="num">{{ a.unrealized_gl|signed }}</td><td class="num">{{ (-a.management_fee)|signed }}</td><td class="num">{{ (-a.other_fees)|signed }}</td><td class="num"><strong>{{ a.gain|signed }}</strong></td><td class="num">{{ a.closing_balance|money }}</td><td>{{ posted(a.campfire_je_id) }}</td></tr>{% endfor %}
 <tr class="total"><td colspan="3">Total</td><td class="num">{{ tx.allocations|sum(attribute='income')|signed }}</td><td class="num">{{ tx.allocations|sum(attribute='realized_gl')|signed }}</td><td class="num">{{ tx.allocations|sum(attribute='unrealized_gl')|signed }}</td><td class="num">{{ (-(tx.allocations|sum(attribute='management_fee')))|signed }}</td><td class="num">{{ (-(tx.allocations|sum(attribute='other_fees')))|signed }}</td><td class="num"><strong>{{ tx.allocations|sum(attribute='gain')|signed }}</strong></td><td></td><td></td></tr></table></div>
 {% else %}<p class="muted">No valuations yet.</p>{% endif %}</div>
 {% if tx_scope == "fund" and spend %}

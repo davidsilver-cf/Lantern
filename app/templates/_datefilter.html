@@ -1,0 +1,6 @@
+{# Date filter toolbar for a [data-filterable] container; static/tables.js does the work. #}
+{% macro date_filter() %}<div class="tfilter">
+  <label>From <input type="date" data-from></label><label>To <input type="date" data-to></label>
+  <span class="tfilter-presets"><button type="button" data-preset="3">Last 3 months</button><button type="button" data-preset="12">Last 12 months</button><button type="button" data-preset="ytd">This year</button><button type="button" data-preset="all" aria-pressed="true">All dates</button></span>
+  <span class="muted" data-summary></span>
+</div>{% endmacro %}
