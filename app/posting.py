@@ -9,9 +9,10 @@ line_tags() for each fund line.
 from __future__ import annotations
 
 
-def line_tags(conn, fund_id: int, pool_id: int | None = None) -> list[int]:
+def line_tags(conn, fund_id: int, pool_id: int | None = None, with_pool: bool = True) -> list[int]:
     """Campfire tag ids for a line posted for this fund in this pool (default: the
-    fund's main pool), leaving out any not linked."""
+    fund's main pool), leaving out any not linked. with_pool=False leaves the pool
+    tag off, for money that isn't in a pool yet."""
     row = conn.execute(
         """
         SELECT f.campfire_tag_id, p.campfire_tag_id, rt.campfire_tag_id
@@ -24,4 +25,6 @@ def line_tags(conn, fund_id: int, pool_id: int | None = None) -> list[int]:
     ).fetchone()
     if row is None:
         raise ValueError(f"No fund {fund_id}")
+    if not with_pool:
+        row = (row[0], None, row[2])
     return [int(t) for t in row if t is not None]

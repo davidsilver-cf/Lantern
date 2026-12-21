@@ -23,6 +23,7 @@ from fastapi.templating import Jinja2Templates
 from . import pledges as pledge_math
 from . import allocations, charts
 from . import customers as cust
+from . import gift_journals
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -756,30 +757,51 @@ def gift_new_form(request: Request, donor_id: int | None = None, pledge_id: int 
 
 @staff.post("/gifts/new")
 async def gift_new_post(request: Request):
-    raw = dict(await request.form())
-    fields = {k: raw.get(k, "") for k in ("gift_date", "amount", "method", "reference", "stock_symbol",
+    form = await request.form()
+    raw = dict(form)
+    fields = {k: raw.get(k, "") for k in ("gift_date", "method", "reference", "stock_symbol",
                                            "stock_shares", "memo", "pledge_id")}
     try:
-        donor_id, fund_id = int(raw.get("donor_id", "")), int(raw.get("fund_id", ""))
+        donor_id = int(raw.get("donor_id", ""))
     except ValueError:
-        raise HTTPException(status_code=400, detail="Pick a donor and a fund") from None
-    return gift_new(request, raw, donor_id=donor_id, fund_id=fund_id, **fields)
+        raise HTTPException(status_code=400, detail="Pick a donor") from None
+    # One line per fund: fund_id and amount repeat, in the same order.
+    lines = [(f.strip(), a.strip()) for f, a in zip(form.getlist("fund_id"), form.getlist("amount"))
+             if f.strip() or a.strip()]
+    return gift_new(request, raw, donor_id=donor_id, lines=lines, **fields)
+
+
+def parse_gift_lines(lines: list[tuple[str, str]]) -> list[tuple[int, Decimal]]:
+    """[(fund_id, amount)] from the form's fund lines; one fund once."""
+    out, seen = [], set()
+    for f, a in lines:
+        if not f.isdigit():
+            raise ValueError("Pick a fund on every line")
+        if not a:
+            raise ValueError("Every fund line needs an amount")
+        fund_id = int(f)
+        if fund_id in seen:
+            raise ValueError("Each fund can appear only once in a gift; put its amounts together")
+        seen.add(fund_id)
+        out.append((fund_id, parse_amount(a)))
+    if not out:
+        raise ValueError("Pick a fund and an amount")
+    return out
 
 
 def gift_new(
-    request: Request, raw: dict, donor_id: int = Form(...), fund_id: int = Form(...),
-    gift_date: str = Form(...), amount: str = Form(...), method: str = Form(...),
-    reference: str = Form(""), stock_symbol: str = Form(""), stock_shares: str = Form(""),
-    memo: str = Form(""), pledge_id: str = Form(""),
+    request: Request, raw: dict, donor_id: int, lines: list[tuple[str, str]],
+    gift_date: str = "", method: str = "", reference: str = "", stock_symbol: str = "",
+    stock_shares: str = "", memo: str = "", pledge_id: str = "",
 ):
-    form = locals().copy()
-    form.pop("request")
-    form.pop("raw")
+    form = {k: v for k, v in locals().items() if k not in ("request", "raw", "lines")}
+    form["lines"] = [{"fund_id": int(f) if f.isdigit() else None, "amount": a} for f, a in lines] or [{}]
+    form["fund_id"] = form["lines"][0].get("fund_id")
     custom = bool(raw.get("custom_allocation"))
     form["custom_allocation"] = custom
     form["mix"] = {int(k[4:]): v for k, v in raw.items() if k.startswith("pct_") and k[4:].isdigit()}
     try:
-        value = parse_amount(amount)
+        parsed = parse_gift_lines(lines)
         when = parse_date(gift_date, "Gift date")
         if method not in METHODS:
             raise ValueError("Pick a payment method")
@@ -792,41 +814,93 @@ def gift_new(
             except InvalidOperation:
                 raise ValueError("Shares must be a number") from None
         pledge = int(pledge_id) if pledge_id else None
-        with db(request) as conn:
+        if len(parsed) > 1:
             if custom:
-                mix = allocations.parse_mix(raw, [p["id"] for p in rows(conn, "SELECT id FROM pool")])
-            else:
-                mix = allocations.all_mixes(conn).get(fund_id)
-                if not mix:
-                    raise ValueError("This fund has no default pool mix yet. Set one on the fund, or give this gift its own.")
+                raise ValueError("A gift split across funds follows each fund's default pool mix. "
+                                 "Untick its own allocation, or record the funds as separate gifts.")
+            if pledge:
+                raise ValueError("A pledge payment goes to the pledge's one fund")
+        with db(request) as conn:
+            mixes = allocations.all_mixes(conn)
+            if custom:
+                custom_mix = allocations.parse_mix(raw, [p["id"] for p in rows(conn, "SELECT id FROM pool")])
+            for fund_id, _ in parsed:
+                if not custom and not mixes.get(fund_id):
+                    name = one(conn, "SELECT number || ' ' || name AS n FROM fund WHERE id = %s", (fund_id,))["n"]
+                    raise ValueError(f"{name} has no default pool mix yet. Set one on the fund"
+                                     + (", or give this gift its own." if len(parsed) == 1 else "."))
     except ValueError as exc:
         with db(request) as conn:
             lists = gift_form_lists(conn)
         return render(request, "gift_form.html", status_code=400, nav="gifts", gift=form,
                       error=str(exc), **lists)
     with db(request) as conn:
-        gift_id = conn.execute("""
-            INSERT INTO gift (donor_id, fund_id, pledge_id, gift_date, amount, method, reference,
-                              stock_symbol, stock_shares, memo)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
-        """, (donor_id, fund_id, pledge, when, value, method, reference.strip() or None,
-              stock_symbol.strip().upper() or None, shares, memo.strip() or None)).fetchone()[0]
-        conn.execute("UPDATE gift SET receipt_number = %s WHERE id = %s",
-                     (f"R-{when.year}-{gift_id:05d}", gift_id))
-        allocations.set_gift_slices(conn, gift_id, value, mix, custom)
-    return RedirectResponse(f"/gifts/{gift_id}/receipt", status_code=303)
+        donation_id = None
+        for fund_id, value in parsed:
+            gift_id = conn.execute("""
+                INSERT INTO gift (donor_id, fund_id, pledge_id, gift_date, amount, method, reference,
+                                  stock_symbol, stock_shares, memo, donation_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+            """, (donor_id, fund_id, pledge, when, value, method, reference.strip() or None,
+                  stock_symbol.strip().upper() or None, shares, memo.strip() or None, donation_id)).fetchone()[0]
+            if donation_id is None:
+                donation_id = gift_id
+                conn.execute("UPDATE gift SET donation_id = id, receipt_number = %s WHERE id = %s",
+                             (f"R-{when.year}-{gift_id:05d}", gift_id))
+            else:
+                conn.execute("UPDATE gift SET receipt_number = (SELECT receipt_number FROM gift WHERE id = %s) "
+                             "WHERE id = %s", (donation_id, gift_id))
+            allocations.set_gift_slices(conn, gift_id, value, custom_mix if custom else mixes[fund_id], custom)
+    return RedirectResponse(f"/gifts/{donation_id}/receipt", status_code=303)
+
+
+def connected_tenant_entity(conn):
+    found = rows(conn, "SELECT tenant_id FROM campfire_connection WHERE revoked_at IS NULL "
+                       "ORDER BY connected_at DESC LIMIT 1")
+    setting = rows(conn, "SELECT value FROM app_setting WHERE key = 'campfire_entity_id'")
+    return (found[0]["tenant_id"] if found else None), (int(setting[0]["value"]) if setting else None)
 
 
 @staff.get("/gifts/{gift_id}/receipt", response_class=HTMLResponse)
-def gift_receipt(request: Request, gift_id: int):
+def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, posted: int = 0):
     with db(request) as conn:
+        lead = one(conn, "SELECT donation_id FROM gift WHERE id = %s", (gift_id,))
+        donation_id = lead["donation_id"] or gift_id
+        lines = gift_journals.donation_rows(conn, donation_id)
         gift = one(conn, """
             SELECT g.*, d.name AS donor, d.address, f.name AS fund
             FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
             WHERE g.id = %s
-        """, (gift_id,))
+        """, (donation_id,))
+        gift["total"] = sum((l["amount"] for l in lines), Decimal(0))
         head = letterhead(conn)
-    return render(request, "receipt.html", nav="gifts", gift=gift, letterhead=head)
+        entry = gift_journals.build_entry(conn, donation_id)
+        why = gift_journals.blocker(lines)
+        tenant, _ = connected_tenant_entity(conn)
+    return render(request, "receipt.html", nav="gifts", gift=gift, lines=lines, letterhead=head,
+                  entry=entry, blocked=why, connected=tenant is not None, post_error=post_error, posted=posted)
+
+
+@staff.post("/gifts/{gift_id}/post")
+def gift_post(request: Request, gift_id: int):
+    """Post the donation's journal to Campfire. A posted donation is never posted again."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    with db(request) as conn:
+        donation_id = one(conn, "SELECT donation_id FROM gift WHERE id = %s", (gift_id,))["donation_id"] or gift_id
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return gift_receipt(request, donation_id, post_error="Connect a Campfire workspace first.")
+        client = campfire_client(tenant)
+        try:
+            accounts = coa.fetch_all(client)
+            e = gift_journals.post(conn, client, donation_id, accounts, entity)
+        except (journals.JournalError, coa.CoaError, oauth.OAuthError) as exc:
+            return gift_receipt(request, donation_id, post_error=str(exc))
+    if e.status == "failed":
+        return gift_receipt(request, donation_id, post_error=e.error)
+    return RedirectResponse(f"/gifts/{donation_id}/receipt?posted=1#journal", status_code=303)
 
 
 # ---------- pledges ----------
