@@ -180,6 +180,13 @@ fieldset.policy p { margin: 0; }
 .details-grid .item .k small { font-weight: 400; color: var(--muted); margin-left: 6px; }
 .details-grid .item .v { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) { .details-grid { grid-template-columns: 1fr; } }
+.stylebox-v, .risk-v { display: inline-flex; align-items: center; gap: 10px; }
+.stylebox { display: inline-grid; grid-template-columns: repeat(3, 7px); gap: 1px; padding: 1px; vertical-align: middle; border: 1px solid var(--line); border-radius: 3px; }
+.stylebox i { width: 7px; height: 7px; background: var(--chip); border-radius: 1px; }
+.stylebox i.on { background: var(--accent); }
+.risk-meter { display: inline-flex; gap: 2px; }
+.risk-meter i { width: 10px; height: 8px; background: var(--chip); border-radius: 1px; }
+.risk-meter i.on { background: var(--accent); }
 details.adb { border-top: 1px solid var(--line, #e8e4da); padding: 10px 0; }
 details.adb summary { cursor: pointer; }
 details.adb table { margin-top: 8px; }
@@ -224,7 +231,7 @@ details.je summary { cursor: pointer; display: flex; gap: 10px; align-items: cen
 details.je table { margin-top: 8px; }
 
 /* Pool mix (fund default allocation, gift allocation) */
-table.mix { max-width: 560px; }
+table.mix { max-width: 720px; }
 table.mix input.pct { width: 110px; text-align: right; }
 table.mix input.pct[readonly] { background: var(--chip); color: var(--muted); }
 #mix-total.bad { color: var(--bad); font-weight: 600; }
