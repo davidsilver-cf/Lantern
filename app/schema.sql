@@ -348,3 +348,20 @@ CREATE TABLE IF NOT EXISTS campfire_customer (
     status      TEXT,
     synced_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- One gift can be split across several funds (Dave, 2026-12-20): the rows entered
+-- together share donation_id (the first row's id), one receipt number and one
+-- Campfire journal. A gift entered alone is its own donation.
+ALTER TABLE gift ADD COLUMN IF NOT EXISTS donation_id INTEGER;
+UPDATE gift SET donation_id = id WHERE donation_id IS NULL;
+ALTER TABLE gift DROP CONSTRAINT IF EXISTS gift_receipt_number_key;
+CREATE UNIQUE INDEX IF NOT EXISTS gift_receipt_per_donation ON gift (receipt_number) WHERE id = donation_id;
+
+-- The Campfire journal for each donation, claimed before posting so it never posts twice.
+CREATE TABLE IF NOT EXISTS gift_journal (
+    donation_id     INTEGER PRIMARY KEY,
+    status          TEXT NOT NULL DEFAULT 'posting',  -- posting, posted
+    campfire_je_id  BIGINT,
+    error           TEXT,
+    posted_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);

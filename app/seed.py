@@ -25,6 +25,7 @@ RESTRICTION_TAGS = [
 
 # Endowment Activity tag group (55683): the tag for each valuation journal type.
 ACTIVITY_TAGS = [
+    ("contribution", "Contribution", 1489173),
     ("income", "Income", 1489175),
     ("realized_gl", "Realized G/L", 1489176),
     ("unrealized_gl", "Unrealized G/L", 1489177),
@@ -55,6 +56,7 @@ FUNDS = [
 ACCOUNT_ROLES = [
     # role, section, label, what posts here, Campfire account type, suggested number, suggested name
     ("cash", "Assets", "Endowment cash", "Gifts received and distributions paid", "Asset", "10100", "Cash - Endowment"),
+    ("suspense", "Assets", "Gifts awaiting investment", "Gifts received and not yet moved into a pool (suspense)", "Asset", "10500", "Gifts Awaiting Investment"),
     ("pledges_receivable", "Assets", "Pledges receivable", "Pledge installments not yet paid (from the pledge contract's invoices)", "Asset", "12500", "Pledges Receivable"),
     ("pledge_discount", "Assets", "Discount on pledges", "Present-value discount on pledges due after one year (contra asset)", "Asset", "12510", "Discount on Pledges Receivable"),
     ("investments", "Assets", "Investments in pools", "Each fund's value in its pool: contributions, gains and losses, fees", "Asset", "14000", "Investments in Pools"),

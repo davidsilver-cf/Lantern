@@ -20,6 +20,7 @@ MAX_PAGES = 50
 # role -> (account_type, account_subtype, cash flow classification), Campfire's enums.
 CAMPFIRE_TYPES = {
     "cash": ("ASSET", "BANK", "NONE"),
+    "suspense": ("ASSET", "OTHER_CURRENT_ASSET", "OPERATING"),
     "pledges_receivable": ("ASSET", "OTHER_CURRENT_ASSET", "OPERATING"),
     "pledge_discount": ("ASSET", "OTHER_CURRENT_ASSET", "OPERATING"),
     "investments": ("ASSET", "OTHER_ASSET", "INVESTING"),
