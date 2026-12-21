@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from . import pledges as pledge_math
 from . import allocations, charts
 from . import customers as cust
-from . import gift_journals
+from . import fund_allocations, gift_journals
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -62,6 +62,11 @@ def pct(value) -> str:
     return f"{Decimal(value) * 100:.2f}%"
 
 
+def percent(value) -> str:
+    """A number that is already a percent (60.5 -> 60.5%)."""
+    return format(Decimal(value).normalize(), "f") + "%"
+
+
 def signed_money(value) -> str:
     if value is None:
         return ""
@@ -75,6 +80,7 @@ def units_fmt(value) -> str:
 
 TEMPLATES.env.filters["money"] = money
 TEMPLATES.env.filters["pct"] = pct
+TEMPLATES.env.filters["percent"] = percent
 TEMPLATES.env.filters["signed"] = signed_money
 TEMPLATES.env.filters["units"] = units_fmt
 
@@ -707,6 +713,7 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None):
             WHERE p.donor_id = %s ORDER BY p.pledge_date DESC
         """, (donor_id,))
         rf = rollforward_ctx(request, conn, "donor", donor_id, f"/donors/{donor_id}")
+        allocs = [a for a in fund_allocations.records(conn, donor_id) if a["donor_id"] == donor_id]
     total = sum((g["amount"] for g in gifts), Decimal(0))
     years = reports.by_year(gifts, "calendar", 12)
     chart_years = list(reversed(years))[-10:]
@@ -714,10 +721,17 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None):
                                     "Given", h=200) if years else None
     return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=gifts,
                   pledges=donor_pledges, total=total, years=years, year_chart=year_chart, rf=rf,
-                  cf_error=cf_error, cf_linked=linked[0] if linked else None, **cc)
+                  cf_error=cf_error, cf_linked=linked[0] if linked else None, allocs=allocs, **cc)
 
 
 # ---------- gifts ----------
+
+def alloc_choices(conn) -> list[dict]:
+    """Allocation records for the forms' pickers, as plain JSON."""
+    return [{"id": a["id"], "name": a["name"], "label": a["label"], "donor_id": a["donor_id"], "is_default": bool(a["is_default"]),
+             "lines": [{"fund_id": l["fund_id"], "pct": float(l["pct"])} for l in a["lines"]]}
+            for a in fund_allocations.records(conn)]
+
 
 def gift_form_lists(conn) -> dict:
     return {
@@ -725,6 +739,7 @@ def gift_form_lists(conn) -> dict:
         "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
         "pools": rows(conn, "SELECT id, name, unitized FROM pool ORDER BY name"),
         "mixes": {f: {p: format(v.normalize(), "f") for p, v in m.items()} for f, m in allocations.all_mixes(conn).items()},
+        "allocs": alloc_choices(conn),
         "pledges": rows(conn, """
             SELECT p.id, d.name AS donor, f.number AS fund, p.total_amount
             FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
@@ -751,7 +766,7 @@ def gift_new_form(request: Request, donor_id: int | None = None, pledge_id: int 
         gift = {"donor_id": donor_id, "pledge_id": pledge_id, "gift_date": date.today().isoformat(), "method": "check"}
         if pledge_id:
             p = one(conn, "SELECT donor_id, fund_id FROM pledge WHERE id = %s", (pledge_id,))
-            gift.update(donor_id=p["donor_id"], fund_id=p["fund_id"])
+            gift.update(donor_id=p["donor_id"], fund_id=p["fund_id"], allocation_id="none")  # the pledge's fund, not the default split
     return render(request, "gift_form.html", nav="gifts", gift=gift, error=None, **lists)
 
 
@@ -760,7 +775,7 @@ async def gift_new_post(request: Request):
     form = await request.form()
     raw = dict(form)
     fields = {k: raw.get(k, "") for k in ("gift_date", "method", "reference", "stock_symbol",
-                                           "stock_shares", "memo", "pledge_id")}
+                                           "stock_shares", "memo", "pledge_id", "allocation_id", "total")}
     try:
         donor_id = int(raw.get("donor_id", ""))
     except ValueError:
@@ -792,7 +807,7 @@ def parse_gift_lines(lines: list[tuple[str, str]]) -> list[tuple[int, Decimal]]:
 def gift_new(
     request: Request, raw: dict, donor_id: int, lines: list[tuple[str, str]],
     gift_date: str = "", method: str = "", reference: str = "", stock_symbol: str = "",
-    stock_shares: str = "", memo: str = "", pledge_id: str = "",
+    stock_shares: str = "", memo: str = "", pledge_id: str = "", allocation_id: str = "", total: str = "",
 ):
     form = {k: v for k, v in locals().items() if k not in ("request", "raw", "lines")}
     form["lines"] = [{"fund_id": int(f) if f.isdigit() else None, "amount": a} for f, a in lines] or [{}]
@@ -835,14 +850,19 @@ def gift_new(
         return render(request, "gift_form.html", status_code=400, nav="gifts", gift=form,
                       error=str(exc), **lists)
     with db(request) as conn:
+        # Remember which allocation record filled the lines, if it is one this donor can use.
+        alloc = int(allocation_id) if allocation_id.isdigit() else None
+        if alloc and not rows(conn, "SELECT 1 FROM fund_allocation WHERE id = %s AND (donor_id IS NULL OR donor_id = %s)",
+                              (alloc, donor_id)):
+            alloc = None
         donation_id = None
         for fund_id, value in parsed:
             gift_id = conn.execute("""
                 INSERT INTO gift (donor_id, fund_id, pledge_id, gift_date, amount, method, reference,
-                                  stock_symbol, stock_shares, memo, donation_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+                                  stock_symbol, stock_shares, memo, donation_id, allocation_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
             """, (donor_id, fund_id, pledge, when, value, method, reference.strip() or None,
-                  stock_symbol.strip().upper() or None, shares, memo.strip() or None, donation_id)).fetchone()[0]
+                  stock_symbol.strip().upper() or None, shares, memo.strip() or None, donation_id, alloc)).fetchone()[0]
             if donation_id is None:
                 donation_id = gift_id
                 conn.execute("UPDATE gift SET donation_id = id, receipt_number = %s WHERE id = %s",
@@ -995,6 +1015,93 @@ def pledge_detail(request: Request, pledge_id: int):
                   payments=payments, paid=paid)
 
 
+# ---------- allocation records ----------
+
+def allocation_form_lists(conn) -> dict:
+    return {"donors": rows(conn, "SELECT id, name FROM donor ORDER BY name"),
+            "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number")}
+
+
+@staff.get("/allocations", response_class=HTMLResponse)
+def allocation_list(request: Request):
+    with db(request) as conn:
+        items = fund_allocations.records(conn)
+    return render(request, "allocations.html", nav="allocations", items=items)
+
+
+@staff.get("/allocations/new", response_class=HTMLResponse)
+def allocation_new_form(request: Request, donor_id: int | None = None):
+    with db(request) as conn:
+        lists = allocation_form_lists(conn)
+        first = not donor_id or not rows(conn, "SELECT 1 FROM fund_allocation WHERE donor_id = %s", (donor_id,))
+    return render(request, "allocation_form.html", nav="allocations", error=None, **lists,
+                  form={"donor_id": donor_id, "lines": [{}, {}], "make_default": bool(donor_id) and first})
+
+
+@staff.get("/allocations/{allocation_id}", response_class=HTMLResponse)
+def allocation_edit_form(request: Request, allocation_id: int):
+    with db(request) as conn:
+        a = one(conn, """SELECT a.*, (d.default_allocation_id = a.id) IS TRUE AS make_default
+                         FROM fund_allocation a LEFT JOIN donor d ON d.id = a.donor_id WHERE a.id = %s""", (allocation_id,))
+        a["lines"] = [{"fund_id": l["fund_id"], "pct": format(l["pct"].normalize(), "f")}
+                      for l in fund_allocations.lines(conn, allocation_id)]
+        lists = allocation_form_lists(conn)
+    return render(request, "allocation_form.html", nav="allocations", error=None, form=a, **lists)
+
+
+async def allocation_save(request: Request, allocation_id: int | None):
+    form = await request.form()
+    pairs = [(f, p) for f, p in zip(form.getlist("fund_id"), form.getlist("pct"))]
+    donor = str(form.get("donor_id") or "")
+    donor_id = int(donor) if donor.isdigit() else None
+    data = {"id": allocation_id, "name": form.get("name", ""), "donor_id": donor_id,
+            "make_default": bool(form.get("make_default")),
+            "lines": [{"fund_id": int(f) if f.isdigit() else None, "pct": p} for f, p in pairs] or [{}]}
+    try:
+        parsed = fund_allocations.parse_lines(pairs)
+        with db(request) as conn:
+            if allocation_id is not None:
+                donor_id = data["donor_id"] = one(conn, "SELECT donor_id FROM fund_allocation WHERE id = %s",
+                                                  (allocation_id,))["donor_id"]
+            saved = fund_allocations.save(conn, allocation_id, data["name"], donor_id, parsed, data["make_default"])
+            if allocation_id is not None and donor_id and not data["make_default"]:
+                conn.execute("UPDATE donor SET default_allocation_id = NULL WHERE id = %s AND default_allocation_id = %s",
+                             (donor_id, saved))
+    except ValueError as exc:
+        with db(request) as conn:
+            lists = allocation_form_lists(conn)
+        return render(request, "allocation_form.html", status_code=400, nav="allocations", error=str(exc),
+                      form=data, **lists)
+    return RedirectResponse(f"/donors/{donor_id}" if donor_id else "/allocations", status_code=303)
+
+
+@staff.post("/allocations/new")
+async def allocation_new(request: Request):
+    return await allocation_save(request, None)
+
+
+@staff.post("/allocations/{allocation_id}")
+async def allocation_update(request: Request, allocation_id: int):
+    return await allocation_save(request, allocation_id)
+
+
+@staff.post("/donors/{donor_id}/default-allocation")
+def donor_default_allocation(request: Request, donor_id: int, allocation_id: int = Form(...)):
+    with db(request) as conn:
+        conn.execute("""UPDATE donor SET default_allocation_id = a.id FROM fund_allocation a
+                        WHERE donor.id = %s AND a.id = %s AND a.donor_id = donor.id""", (donor_id, allocation_id))
+    return RedirectResponse(f"/donors/{donor_id}", status_code=303)
+
+
+@staff.post("/allocations/{allocation_id}/delete")
+def allocation_delete(request: Request, allocation_id: int):
+    """Gifts and distributions keep their funds and amounts; they only lose the link to the record."""
+    with db(request) as conn:
+        a = one(conn, "SELECT donor_id FROM fund_allocation WHERE id = %s", (allocation_id,))
+        conn.execute("DELETE FROM fund_allocation WHERE id = %s", (allocation_id,))
+    return RedirectResponse(f"/donors/{a['donor_id']}" if a["donor_id"] else "/allocations", status_code=303)
+
+
 # ---------- distributions ----------
 
 @staff.get("/distributions", response_class=HTMLResponse)
@@ -1003,8 +1110,11 @@ def distributions(request: Request):
         items = rows(conn, """
             SELECT x.*, f.number || ' ' || f.name AS fund,
                    coalesce((SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM distribution_pool dp
-                             JOIN pool p ON p.id = dp.pool_id WHERE dp.distribution_id = x.id), '') AS pools
-            FROM distribution x JOIN fund f ON f.id = x.fund_id ORDER BY x.created_at DESC
+                             JOIN pool p ON p.id = dp.pool_id WHERE dp.distribution_id = x.id), '') AS pools,
+                   (SELECT count(*) FROM distribution y WHERE y.request_id = x.request_id) AS parts,
+                   a.name AS allocation
+            FROM distribution x JOIN fund f ON f.id = x.fund_id LEFT JOIN fund_allocation a ON a.id = x.allocation_id
+            ORDER BY x.created_at DESC, x.id
         """)
     return render(request, "distributions.html", nav="distributions", items=items)
 
@@ -1013,7 +1123,8 @@ def distribution_form_lists(conn) -> dict:
     mixes = {f: [{"pool": p["pool"], "pct": format(p["pct"].normalize(), "f")} for p in allocations.fund_mix(conn, f)]
              for f in allocations.all_mixes(conn)}
     return {"funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
-            "pools": rows(conn, "SELECT id, name FROM pool ORDER BY name"), "mixes": mixes}
+            "pools": rows(conn, "SELECT id, name FROM pool ORDER BY name"), "mixes": mixes,
+            "allocs": alloc_choices(conn)}
 
 
 @staff.get("/distributions/new", response_class=HTMLResponse)
@@ -1025,26 +1136,41 @@ def distribution_new_form(request: Request):
 
 @staff.post("/distributions/new")
 def distribution_new(
-    request: Request, fund_id: int = Form(...), amount: str = Form(...), purpose: str = Form(...),
+    request: Request, fund_id: str = Form(""), amount: str = Form(...), purpose: str = Form(...),
     payee: str = Form(""), requested_by: str = Form(...), needed_by: str = Form(""),
-    action: str = Form("draft"), source_pool: str = Form(""),
+    action: str = Form("draft"), source_pool: str = Form(""), allocation_id: str = Form(""),
 ):
     form = locals().copy()
     form.pop("request")
+    form["fund_id"] = int(fund_id) if fund_id.isdigit() else None
     try:
         value = parse_amount(amount)
         needed = parse_date(needed_by, "Needed by") if needed_by else None
         if not purpose.strip() or not requested_by.strip():
             raise ValueError("Say what the money is for and who is asking")
         with db(request) as conn:
+            if allocation_id:
+                # A saved allocation splits the request across its funds (Dave, 2026-12-21).
+                if not allocation_id.isdigit() or not rows(conn, "SELECT 1 FROM fund_allocation WHERE id = %s",
+                                                           (int(allocation_id),)):
+                    raise ValueError("Pick an allocation from the list")
+                pcts = [(l["fund_id"], l["pct"]) for l in fund_allocations.lines(conn, int(allocation_id))]
+                parts = [(f, a) for f, a in fund_allocations.split(value, pcts) if a > 0]
+            else:
+                if form["fund_id"] is None:
+                    raise ValueError("Pick a fund")
+                parts = [(form["fund_id"], value)]
             if source_pool:
                 if not source_pool.isdigit() or not rows(conn, "SELECT 1 FROM pool WHERE id = %s", (int(source_pool),)):
                     raise ValueError("Pick a pool from the list")
-                mix = {int(source_pool): Decimal(100)}
+                mixes = {f: {int(source_pool): Decimal(100)} for f, _ in parts}
             else:
-                mix = allocations.all_mixes(conn).get(fund_id)
-                if not mix:
-                    raise ValueError("This fund has no default pool mix. Pick the pool to take the money from.")
+                every = allocations.all_mixes(conn)
+                mixes = {f: every.get(f) for f, _ in parts}
+                missing = [f for f, m in mixes.items() if not m]
+                if missing:
+                    name = one(conn, "SELECT number || ' ' || name AS n FROM fund WHERE id = %s", (missing[0],))["n"]
+                    raise ValueError(f"{name} has no default pool mix. Set one on the fund, or pick the pool to take the money from.")
     except ValueError as exc:
         with db(request) as conn:
             lists = distribution_form_lists(conn)
@@ -1052,13 +1178,19 @@ def distribution_new(
                       form=form, error=str(exc), **lists)
     status = "submitted" if action == "submit" else "draft"
     with db(request) as conn:
-        dist_id = conn.execute("""
-            INSERT INTO distribution (fund_id, amount, purpose, payee, requested_by, needed_by, status,
-                                      submitted_at, source_pool_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END, %s) RETURNING id
-        """, (fund_id, value, purpose.strip(), payee.strip() or None, requested_by.strip(), needed,
-              status, status, int(source_pool) if source_pool else None)).fetchone()[0]
-        allocations.set_distribution_slices(conn, dist_id, value, mix)
+        request_id = None
+        for f, part in parts:
+            dist_id = conn.execute("""
+                INSERT INTO distribution (fund_id, amount, purpose, payee, requested_by, needed_by, status,
+                                          submitted_at, source_pool_id, request_id, allocation_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s = 'submitted' THEN now() END, %s, %s, %s) RETURNING id
+            """, (f, part, purpose.strip(), payee.strip() or None, requested_by.strip(), needed,
+                  status, status, int(source_pool) if source_pool else None, request_id,
+                  int(allocation_id) if allocation_id else None)).fetchone()[0]
+            if request_id is None:
+                request_id = dist_id
+                conn.execute("UPDATE distribution SET request_id = id WHERE id = %s", (dist_id,))
+            allocations.set_distribution_slices(conn, dist_id, part, mixes[f])
     return RedirectResponse("/distributions", status_code=303)
 
 
@@ -1067,7 +1199,8 @@ def distribution_submit(request: Request, dist_id: int):
     with db(request) as conn:
         conn.execute("""
             UPDATE distribution SET status = 'submitted', submitted_at = now()
-            WHERE id = %s AND status = 'draft'
+            WHERE coalesce(request_id, id) = (SELECT coalesce(request_id, id) FROM distribution WHERE id = %s)
+              AND status = 'draft'
         """, (dist_id,))
     return RedirectResponse("/distributions", status_code=303)
 

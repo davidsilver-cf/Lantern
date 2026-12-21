@@ -10,6 +10,11 @@
   <label>Gift date<input type="date" name="gift_date" value="{{ gift.gift_date or '' }}" required></label>
   <fieldset class="policy" id="fund-lines">
     <legend>Funds</legend>
+    <div class="row" id="alloc-pick">
+      <label>Split by <span class="hint">A saved allocation fills in the funds. <a href="/allocations">Manage allocations</a></span>
+        <select name="allocation_id" id="alloc-id" data-chosen="{{ gift.allocation_id or '' }}"><option value="">Enter the funds myself</option></select></label>
+      <label id="alloc-total-box">Gift total ($)<input name="total" id="alloc-total" value="{{ gift.total or '' }}" inputmode="decimal"></label>
+    </div>
     <table class="mix"><tr><th>Fund</th><th class="num">Amount ($)</th><th></th></tr>
     {% set glines = gift.lines if gift.lines else [{"fund_id": gift.fund_id, "amount": gift.amount}] %}
     {% for l in glines %}<tr class="fund-line"><td><select name="fund_id" required aria-label="Fund"><option value="">Pick a fund</option>{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if l.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></td>
@@ -52,6 +57,27 @@
         c.querySelector("select").value = ""; c.querySelector("input").value = ""; rows[rows.length - 1].after(c); fill(); c.querySelector("select").focus(); }
       if (e.target.classList.contains("remove-line") && fundSel().length > 1) { e.target.closest("tr").remove(); fill(); } });
     custom.addEventListener("change", fill); inputs.forEach(i => i.addEventListener("input", sum)); fill();
+
+    // Allocation records: the donor's default comes first; picking one and typing the total fills the fund lines.
+    const allocs = {{ allocs|tojson }}, donorSel = document.querySelector("[name=donor_id]"), pick = document.getElementById("alloc-id"),
+          totalIn = document.getElementById("alloc-total"), totalBox = document.getElementById("alloc-total-box");
+    const options = keep => { const d = +donorSel.value, mine = allocs.filter(a => a.donor_id === d || a.donor_id === null);
+      pick.length = 1; mine.forEach(a => pick.add(new Option(a.name + (a.is_default && a.donor_id === d ? " (default)" : ""), a.id)));
+      const def = mine.find(a => a.is_default && a.donor_id === d);
+      pick.value = keep && mine.some(a => String(a.id) === keep) ? keep : (def ? def.id : ""); };
+    const apply = () => { totalBox.style.display = pick.value ? "" : "none"; const a = allocs.find(x => String(x.id) === pick.value); if (!a) return;
+      const cents = Math.round((parseFloat(totalIn.value.replace(/[$,]/g, "")) || 0) * 100);
+      let parts = a.lines.map(l => Math.round(cents * l.pct / 100)); const big = a.lines.reduce((m, l, i) => l.pct > a.lines[m].pct ? i : m, 0);
+      parts[big] += cents - parts.reduce((x, y) => x + y, 0);
+      let rows = [...document.querySelectorAll(".fund-line")];
+      while (rows.length < a.lines.length) { const c = rows[rows.length - 1].cloneNode(true); rows[rows.length - 1].after(c); rows.push(c); }
+      rows.slice(a.lines.length).forEach(r => r.remove());
+      a.lines.forEach((l, i) => { rows[i].querySelector("select").value = l.fund_id; rows[i].querySelector(".line-amt").value = cents ? (parts[i] / 100).toFixed(2) : ""; });
+      fill(); };
+    donorSel.addEventListener("change", () => { options(""); apply(); });
+    pick.addEventListener("change", apply); totalIn.addEventListener("input", apply);
+    table.addEventListener("change", e => { if (e.target.name === "fund_id" && pick.value) { pick.value = ""; totalBox.style.display = "none"; } });
+    options(pick.dataset.chosen); totalBox.style.display = pick.value ? "" : "none"; if (pick.value && !pick.dataset.chosen) apply();
   })();</script>
   <label>Pays toward a pledge <span class="hint">Optional</span><select name="pledge_id"><option value="">Not a pledge payment</option>
     {% for p in pledges %}<option value="{{ p.id }}" {{ 'selected' if gift.pledge_id|string == p.id|string }}>{{ p.donor }} · fund {{ p.fund }} · {{ p.total_amount|money }}</option>{% endfor %}</select></label>

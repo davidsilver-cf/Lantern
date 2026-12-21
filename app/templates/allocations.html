@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Allocations{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Allocations</h1><div class="sub">Saved splits across funds. Pick one on a gift or a distribution instead of listing the funds each time. Each fund's own pool mix still applies.</div></div><a class="btn" href="/allocations/new">New allocation</a></div>
+<div class="panel">
+{% if items %}<table><tr><th>Name</th><th>Donor</th><th>Funds</th><th></th></tr>
+{% for a in items %}<tr><td><a href="/allocations/{{ a.id }}">{{ a.name }}</a>{% if a.is_default %} <span class="badge ok">Default</span>{% endif %}</td>
+<td>{% if a.donor_id %}<a href="/donors/{{ a.donor_id }}">{{ a.donor }}</a>{% else %}<span class="muted">Any donor</span>{% endif %}</td>
+<td>{% for l in a.lines %}{{ l.fund }} {{ l.pct|percent }}{{ ", " if not loop.last }}{% endfor %}</td>
+<td><a href="/allocations/{{ a.id }}">Edit</a></td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No allocations yet. Make one for a donor from their page, or a shared one here.</p>{% endif %}
+</div>
+{% endblock %}

@@ -5,8 +5,12 @@
 <div class="panel">
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post" class="stack">
+  <label>Split by <span class="hint">Pick a saved allocation to split the amount across its funds. <a href="/allocations">Manage allocations</a></span>
+    <select name="allocation_id" id="dist-alloc"><option value="">One fund</option>
+    {% for a in allocs %}<option value="{{ a.id }}" {{ 'selected' if form.allocation_id|string == a.id|string }}>{{ a.label }}</option>{% endfor %}</select></label>
+  <p class="muted" id="alloc-note"></p>
   <div class="row">
-    <label>Fund<select name="fund_id">{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if form.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></label>
+    <label id="fund-box">Fund<select name="fund_id">{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if form.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></label>
     <label>Amount ($)<input name="amount" value="{{ form.amount or '' }}" inputmode="decimal" required></label>
   </div>
   <label>Take the money from <span class="hint">By default the distribution comes out of each pool in the fund's default allocation. Pick one pool to take it all from there.</span>
@@ -18,6 +22,12 @@
     const show = () => { const m = mixes[fund.value] || [];
       note.textContent = src.value ? "" : (m.length ? "Default allocation: " + m.map(x => x.pool + " " + x.pct + "%").join(", ") : "This fund has no default allocation. Pick a pool."); };
     fund.addEventListener("change", show); src.addEventListener("change", show); show();
+    const allocs = {{ allocs|tojson }}, funds = {{ funds|tojson }}, pick = document.getElementById("dist-alloc"),
+          fundBox = document.getElementById("fund-box"), anote = document.getElementById("alloc-note");
+    const name = id => { const f = funds.find(x => x.id === id); return f ? f.number + " " + f.name : id; };
+    const showAlloc = () => { const a = allocs.find(x => String(x.id) === pick.value); fundBox.style.display = a ? "none" : ""; note.style.display = a ? "none" : "";
+      anote.textContent = a ? "One request, split: " + a.lines.map(l => name(l.fund_id) + " " + l.pct + "%").join(", ") + ". Each fund's share comes out of its default pool mix unless you pick one pool." : ""; };
+    pick.addEventListener("change", showAlloc); showAlloc();
   })();</script>
   <label>Purpose<input name="purpose" value="{{ form.purpose or '' }}" placeholder="For example, spring scholarships" required></label>
   <div class="row">
