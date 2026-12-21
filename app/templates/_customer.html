@@ -1,0 +1,9 @@
+{# Campfire customer picker. Needs cf_connected, cf_customers (id, name, email, linked_to), cf_synced. #}
+{% macro options(selected, allow_new=True, allow_none=True) %}
+{% if allow_new %}<option value="new" {{ 'selected' if selected == 'new' }}>Create a new customer in Campfire</option>{% endif %}
+{% if allow_none %}<option value="" {{ 'selected' if not selected }}>Don't link yet</option>{% endif %}
+{% if cf_customers %}<optgroup label="Existing Campfire customers">
+{% for c in cf_customers %}<option value="{{ c.id }}" {{ 'selected' if selected|string == c.id|string }} {{ 'disabled' if c.linked_to }}>{{ c.name }}{% if c.email %} · {{ c.email }}{% endif %}{% if c.linked_to %} (linked to {{ c.linked_to }}){% endif %}</option>{% endfor %}
+</optgroup>{% endif %}
+{% endmacro %}
+{% macro refresh(back) %}<form method="post" action="/campfire/customers/refresh" class="inline"><input type="hidden" name="back" value="{{ back }}"><button class="linkish">Refresh the customer list</button></form><span class="hint"> · {% if cf_synced %}{{ cf_customers|length }} customer{{ "" if cf_customers|length == 1 else "s" }}, copied {{ cf_synced.strftime("%b %-d, %-I:%M %p") }} UTC{% else %}not copied from Campfire yet{% endif %}</span>{% endmacro %}
