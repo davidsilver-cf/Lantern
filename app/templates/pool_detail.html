@@ -25,16 +25,18 @@
 <p class="muted" style="margin:-6px 0 18px;font-size:12px">The valuation history table at the bottom of the page has every number in these charts.</p>
 {% endif %}
 <div class="panel"><h2>Details</h2>
-{% if pool.manager_name or pool.category or pool.fund_inception or pool.share_class_inception or pool.expense_gross is not none or pool.expense_net is not none %}
+{% if pool.manager_name or pool.category or pool.risk or pool.style_box or pool.fund_inception or pool.share_class_inception or pool.expense_gross is not none or pool.expense_net is not none %}
 <div class="details-grid">
   <div class="item"><span class="k">Fund manager</span><span class="v">{% if pool.manager_name %}{{ pool.manager_name }}{% else %}<span class="muted">Not set</span>{% endif %}</span></div>
   <div class="item"><span class="k">Category</span><span class="v">{{ pool.category or "—" }}</span></div>
+  <div class="item"><span class="k">Style box</span><span class="v">{% set b = STYLE_BOXES.get(pool.style_box) %}{% if b %}{% set ax = STYLE_BOX_AXES[b.kind] %}<span class="stylebox-v">{{ b.label }}<span class="stylebox" role="img" aria-label="Morningstar style box: {{ b.label }}" title="{{ 'Size (rows: ' ~ ax.rows|join(', ') ~ ') by style (columns: ' ~ ax.cols|join(', ') ~ ')' if b.kind == 'stock' else 'Credit quality (rows: ' ~ ax.rows|join(', ') ~ ') by interest-rate sensitivity (columns: ' ~ ax.cols|join(', ') ~ ')' }}">{% for r in range(3) %}{% for c in range(3) %}<i{% if r == b.row and c == b.col %} class="on"{% endif %}></i>{% endfor %}{% endfor %}</span></span>{% else %}—{% endif %}</span></div>
+  <div class="item"><span class="k">Morningstar risk<small>vs. category</small></span><span class="v">{% if pool.risk in POOL_RISKS %}{% set lvl = (POOL_RISKS|list).index(pool.risk) %}<span class="risk-v">{{ POOL_RISKS[pool.risk] }}<span class="risk-meter" role="img" aria-label="Risk {{ lvl + 1 }} of 5">{% for i in range(5) %}<i{% if i <= lvl %} class="on"{% endif %}></i>{% endfor %}</span></span>{% else %}—{% endif %}</span></div>
   <div class="item"><span class="k">Fund inception</span><span class="v">{{ pool.fund_inception.strftime('%m/%d/%Y') if pool.fund_inception else "—" }}</span></div>
   <div class="item"><span class="k">Share class inception</span><span class="v">{{ pool.share_class_inception.strftime('%m/%d/%Y') if pool.share_class_inception else "—" }}</span></div>
   <div class="item"><span class="k">Expense ratio (gross){% if pool.expense_gross_asof %}<small>{{ pool.expense_gross_asof.strftime('%m/%d/%Y') }}</small>{% endif %}</span><span class="v">{{ pool.expense_gross|ratio }}</span></div>
   <div class="item"><span class="k">Expense ratio (net){% if pool.expense_net_asof %}<small>{{ pool.expense_net_asof.strftime('%m/%d/%Y') }}</small>{% endif %}</span><span class="v">{{ pool.expense_net|ratio }}</span></div>
 </div>
-{% else %}<p class="muted">No details yet. <a href="/pools/{{ pool.id }}/edit">Add the fund manager, category, inception dates and expense ratios</a>.</p>{% endif %}
+{% else %}<p class="muted">No details yet. <a href="/pools/{{ pool.id }}/edit">Add the fund manager, category, style box, risk, inception dates and expense ratios</a>.</p>{% endif %}
 
 </div>
 {% include "_rollforward.html" %}

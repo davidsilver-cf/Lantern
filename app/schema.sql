@@ -377,3 +377,10 @@ CREATE TABLE IF NOT EXISTS gift_transfer (
     error           TEXT,
     posted_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Morningstar risk and style box (Dave, 2026-12-21), shown in the pool's Details panel.
+-- risk: low | below_average | average | above_average | high (Morningstar Risk, vs. the category).
+-- style_box: stock box as size_style (large_blend) or bond box as quality_sensitivity
+-- (high_moderate); see STYLE_BOXES in staff.py.
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS risk       TEXT;
+ALTER TABLE pool ADD COLUMN IF NOT EXISTS style_box  TEXT;
