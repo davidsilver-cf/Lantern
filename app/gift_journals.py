@@ -9,6 +9,13 @@ Campfire invoices, so Lantern never posts them.
     cash, check, wire   Dr Gifts awaiting investment (suspense)   Cr Contributions
     stock               Dr Investments in pools                    Cr Contributions
 
+When the money is invested, a second entry (the transfer, also on a button) moves it:
+
+    invested            Dr Investments in pools (per pool slice)  Cr Gifts awaiting investment (per fund)
+
+The transfer only moves money between balance sheet accounts. Lantern's fund and
+donor numbers already count the gift from its gift date, invested or not.
+
 The debit is one line per fund (a stock gift: one per pool slice, since the shares
 are already an investment). The credit is one line per pool slice of each fund, so
 contribution revenue carries its pool tag. Every line carries the donor's Campfire
@@ -17,6 +24,7 @@ customer (the line's vendor), the fund, restriction and Contribution activity ta
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 from .campfire import CampfireClient
@@ -95,14 +103,16 @@ def build_entry(conn, donation_id: int) -> Entry:
     return e
 
 
-def payload(e: Entry, entity_id: int, ids: dict[tuple[str, str], int], donation_id: int, customer_id: int) -> dict:
+def payload(e: Entry, entity_id: int, ids: dict[tuple[str, str], int], donation_id: int, customer_id: int,
+            tag: str = "g") -> dict:
+    """tag tells the gift journal (g) from the investment transfer (gi) in external ids and the reference."""
     lines = []
     for n, l in enumerate(e.lines, 1):
         line = {
             "account": ids[(l.role, l.account_number)],
             "vendor": customer_id,
             "bank_description": f"{l.fund} · {e.name}",
-            "external_id": f"lantern-g{donation_id}-{n}",
+            "external_id": f"lantern-{tag}{donation_id}-{n}",
             "tags": [{"id": t} for t in l.tags],
         }
         if l.debit:
@@ -116,7 +126,7 @@ def payload(e: Entry, entity_id: int, ids: dict[tuple[str, str], int], donation_
         "currency": "USD",
         "entity": entity_id,
         "memo": e.memo,
-        "ref_number": f"LG{donation_id}",
+        "ref_number": f"L{tag.upper()}{donation_id}",
         "custom_field_endowment_process": e.name,
         "custom_field_endowment_execution_id": e.execution_id,
         "transactions": lines,
@@ -147,4 +157,79 @@ def post(conn, client: CampfireClient, donation_id: int, campfire_accounts: list
         e.status, e.error = "failed", f"Campfire returned {resp.status_code}: {resp.text[:300]}"
         # A refused entry was not created, so it can be tried again.
         conn.execute("DELETE FROM gift_journal WHERE donation_id = %s", (donation_id,))
+    return e
+
+
+# ---------- moving the money from suspense into the pools ----------
+
+def transfer_blocker(gifts: list[dict], gift_entry: Entry) -> str | None:
+    """Why the donation's investment transfer can't post, or None."""
+    if why := blocker(gifts):
+        return why
+    if gifts[0]["method"] == "stock":
+        return "Stock gifts go straight to Investments, so there is nothing to move."
+    if gift_entry.status != "posted":
+        return "Post the gift's journal first."
+    return None
+
+
+def build_transfer(conn, donation_id: int, invested_on: date | None = None) -> Entry:
+    from .staff import rows
+
+    gifts = donation_rows(conn, donation_id)
+    if not gifts:
+        raise JournalError(f"No gift {donation_id}")
+    lead = gifts[0]
+    done = rows(conn, "SELECT * FROM gift_transfer WHERE donation_id = %s", (donation_id,))
+    when = done[0]["invested_on"] if done else (invested_on or date.today())
+    roles = {r["role"]: r for r in rows(conn, "SELECT * FROM account_role")}
+    act = rows(conn, "SELECT * FROM activity_tag WHERE process = %s", (PROCESS,))
+    act = act[0] if act else {"name": "Contribution", "campfire_tag_id": None}
+    act_tags = [act["campfire_tag_id"]] if act["campfire_tag_id"] else []
+    e = Entry(PROCESS, act["name"], act["campfire_tag_id"], when,
+              f'Invest gift from {lead["donor"]}, receipt {lead["receipt_number"]}', f"gift-{donation_id}-invest")
+
+    def add(g, role, debit, credit, tags):
+        acct = roles[role]
+        e.lines.append(Line(g["fund_id"], g["fund"], role, acct["number"] or "", acct["name"] or "",
+                            debit, credit, tags))
+
+    for g in gifts:
+        slices = rows(conn, "SELECT pool_id, amount FROM gift_pool WHERE gift_id = %s ORDER BY amount DESC, pool_id",
+                      (g["id"],)) or [{"pool_id": None, "amount": g["amount"]}]
+        for s in slices:
+            add(g, "investments", Decimal(s["amount"]).quantize(CENT), Decimal(0),
+                line_tags(conn, g["fund_id"], s["pool_id"]) + act_tags)
+        add(g, "suspense", Decimal(0), Decimal(g["amount"]).quantize(CENT),
+            line_tags(conn, g["fund_id"], with_pool=False) + act_tags)
+    if done:
+        e.status, e.campfire_je_id, e.error = done[0]["status"], done[0]["campfire_je_id"], done[0]["error"]
+    return e
+
+
+def post_transfer(conn, client: CampfireClient, donation_id: int, campfire_accounts: list[dict], entity_id: int,
+                  invested_on: date) -> Entry:
+    """Post the entry that moves the donation from suspense into its pools, once."""
+    gifts = donation_rows(conn, donation_id)
+    if why := transfer_blocker(gifts, build_entry(conn, donation_id)):
+        raise NotPostable(why)
+    if invested_on < gifts[0]["gift_date"]:
+        raise NotPostable("The investment date can't be before the gift date.")
+    e = build_transfer(conn, donation_id, invested_on)
+    if e.status is not None:
+        return e
+    ids = resolve_accounts(campfire_accounts, [e])
+    claimed = conn.execute("INSERT INTO gift_transfer (donation_id, invested_on) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                           (donation_id, invested_on)).rowcount
+    if claimed != 1:
+        e.status = "posting"
+        return e
+    resp = client.post(JE_PATH, json=payload(e, entity_id, ids, donation_id, int(gifts[0]["campfire_customer_id"]), "gi"))
+    if resp.status_code in (200, 201):
+        e.status, e.campfire_je_id = "posted", int(resp.json()["id"])
+        conn.execute("UPDATE gift_transfer SET status = 'posted', campfire_je_id = %s, posted_at = now() "
+                     "WHERE donation_id = %s", (e.campfire_je_id, donation_id))
+    else:
+        e.status, e.error = "failed", f"Campfire returned {resp.status_code}: {resp.text[:300]}"
+        conn.execute("DELETE FROM gift_transfer WHERE donation_id = %s", (donation_id,))
     return e

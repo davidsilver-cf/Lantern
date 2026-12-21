@@ -1,18 +1,5 @@
 {% extends "base.html" %}{% from "_letterhead.html" import head %}
-{% block title %}Receipt {{ gift.receipt_number }}<div class="panel noprint" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal for Campfire</h2>
-  <p class="muted" style="margin:0">One entry for the whole gift. {% if gift.method == 'stock' %}The shares go straight to Investments in pools.{% else %}The money sits in Gifts awaiting investment until it is moved into a pool.{% endif %} Every line carries the donor's Campfire customer and the fund, pool, restriction and Contribution tags; the Endowment Execution ID is <b>{{ entry.execution_id }}</b>.</p></div>
-  <div>{% if entry.status == 'posted' %}<span class="badge ok">Posted · JE {{ entry.campfire_je_id }}</span>
-  {% elif entry.status == 'posting' %}<span class="badge warn">Posting started; check Campfire before trying again</span>
-  {% elif blocked %}<span class="badge">{{ blocked }}</span>
-  {% elif connected %}<form method="post" action="/gifts/{{ gift.id }}/post"><button class="btn">Post to Campfire</button></form>
-  {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
-  {% if posted %}<p class="notice" style="margin-top:12px">Posted to Campfire.</p>{% endif %}
-  {% if post_error %}<p class="error" style="margin-top:12px">{{ post_error }}</p>{% endif %}
-  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-  {% for l in entry.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
-  <tr class="total"><td colspan="2">Total</td><td class="num">{{ entry.total|money }}</td><td class="num">{{ entry.total|money }}</td></tr></table></div>
-</div>
-{% endblock %}
+{% block title %}Receipt {{ gift.receipt_number }}{% endblock %}
 {% block body %}
 <div class="head noprint"><div><h1>Gift receipt</h1><div class="sub">Print or save as PDF from your browser</div></div>
   <div class="actions"><a class="btn ghost" href="/donors/{{ gift.donor_id }}">Back to donor</a><button class="btn" onclick="window.print()">Print</button></div></div>
@@ -42,4 +29,19 @@
   {% for l in entry.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
   <tr class="total"><td colspan="2">Total</td><td class="num">{{ entry.total|money }}</td><td class="num">{{ entry.total|money }}</td></tr></table></div>
 </div>
+{% if gift.method != 'stock' %}
+<div class="panel noprint" id="transfer" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Move into investments</h2>
+  <p class="muted" style="margin:0">When the money is invested, post this entry to move it from Gifts awaiting investment into the fund's pools. The fund and donor numbers already count the gift either way. The Endowment Execution ID is <b>{{ transfer.execution_id }}</b>.</p></div>
+  <div>{% if transfer.status == 'posted' %}<span class="badge ok">Invested {{ transfer.date }} · JE {{ transfer.campfire_je_id }}</span>
+  {% elif transfer.status == 'posting' %}<span class="badge warn">Posting started; check Campfire before trying again</span>
+  {% elif transfer_blocked %}<span class="badge">{{ transfer_blocked }}</span>
+  {% elif connected %}<form method="post" action="/gifts/{{ gift.id }}/invest" class="inline"><label>Invested on <input type="date" name="invested_on" value="{{ today }}" min="{{ gift.gift_date }}" required></label> <button class="btn">Post to Campfire</button></form>
+  {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
+  {% if invested %}<p class="notice" style="margin-top:12px">Posted to Campfire.</p>{% endif %}
+  {% if invest_error %}<p class="error" style="margin-top:12px">{{ invest_error }}</p>{% endif %}
+  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
+  {% for l in transfer.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
+  <tr class="total"><td colspan="2">Total</td><td class="num">{{ transfer.total|money }}</td><td class="num">{{ transfer.total|money }}</td></tr></table></div>
+</div>
+{% endif %}
 {% endblock %}

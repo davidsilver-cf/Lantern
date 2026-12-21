@@ -365,3 +365,15 @@ CREATE TABLE IF NOT EXISTS gift_journal (
     error           TEXT,
     posted_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- The entry that moves a donation from Gifts awaiting investment into its pools,
+-- posted with a button once the money is invested (Dave, 2026-12-20). Claimed
+-- before posting so it never posts twice.
+CREATE TABLE IF NOT EXISTS gift_transfer (
+    donation_id     INTEGER PRIMARY KEY,
+    invested_on     DATE NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'posting',  -- posting, posted
+    campfire_je_id  BIGINT,
+    error           TEXT,
+    posted_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);

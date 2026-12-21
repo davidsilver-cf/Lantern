@@ -142,3 +142,46 @@ def test_stock_gift_debits_investments_by_pool(conn):
     e = gift_journals.build_entry(conn, gid)
     assert [(l.role, l.debit) for l in e.lines if l.debit] == [("investments", D("250.00"))]
     assert 1489170 in e.lines[0].tags  # the pool the shares went into
+
+
+def test_investment_transfer_moves_suspense_into_pools_once(conn):
+    from datetime import date
+
+    pools, funds = ids(conn)
+    allocations.set_fund_mix(conn, funds["101"], {pools["Pool 1"]: D("60"), pools["Pool 3"]: D("40")})
+    allocations.ensure_defaults(conn)
+    donor = conn.execute("INSERT INTO donor (name, campfire_customer_id) VALUES ('Ed', 9) RETURNING id").fetchone()[0]
+    gid = conn.execute("""INSERT INTO gift (donor_id, fund_id, gift_date, amount, method)
+                          VALUES (%s, %s, '2026-12-01', 1000, 'wire') RETURNING id""", (donor, funds["101"])).fetchone()[0]
+    conn.execute("UPDATE gift SET donation_id = id WHERE id = %s", (gid,))
+    allocations.set_gift_slices(conn, gid, D("1000"), allocations.all_mixes(conn)[funds["101"]], False)
+    fake = FakeCampfire()
+
+    with pytest.raises(gift_journals.NotPostable, match="journal first"):
+        gift_journals.post_transfer(conn, fake_client(fake), gid, ACCOUNTS, 1, date(2027, 1, 1))
+    gift_journals.post(conn, fake_client(fake), gid, ACCOUNTS, 1)
+    with pytest.raises(gift_journals.NotPostable, match="before the gift date"):
+        gift_journals.post_transfer(conn, fake_client(fake), gid, ACCOUNTS, 1, date(2026, 11, 30))
+
+    e = gift_journals.post_transfer(conn, fake_client(fake), gid, ACCOUNTS, 1, date(2027, 1, 1))
+    assert e.status == "posted" and len(fake.posted) == 2
+    assert sorted((l.role, l.debit) for l in e.lines if l.debit) == [("investments", D("400.00")), ("investments", D("600.00"))]
+    assert [(l.role, l.credit) for l in e.lines if l.credit] == [("suspense", D("1000.00"))]
+    body = fake.posted[1]
+    assert body["date"] == "2027-01-01" and body["ref_number"] == f"LGI{gid}"
+    assert body["custom_field_endowment_execution_id"] == f"gift-{gid}-invest"
+    assert {t["account"] for t in body["transactions"]} == {10, 12}
+    again = gift_journals.post_transfer(conn, fake_client(fake), gid, ACCOUNTS, 1, date(2027, 2, 1))
+    assert again.status == "posted" and again.date == date(2027, 1, 1) and len(fake.posted) == 2
+
+
+def test_stock_gift_has_nothing_to_move(conn):
+    pools, funds = ids(conn)
+    allocations.ensure_defaults(conn)
+    donor = conn.execute("INSERT INTO donor (name, campfire_customer_id) VALUES ('Flo', 10) RETURNING id").fetchone()[0]
+    gid = conn.execute("""INSERT INTO gift (donor_id, fund_id, gift_date, amount, method, stock_symbol, stock_shares)
+                          VALUES (%s, %s, '2026-12-01', 250, 'stock', 'VTI', 1) RETURNING id""",
+                       (donor, funds["101"])).fetchone()[0]
+    conn.execute("UPDATE gift SET donation_id = id WHERE id = %s", (gid,))
+    gifts = gift_journals.donation_rows(conn, gid)
+    assert "nothing to move" in gift_journals.transfer_blocker(gifts, gift_journals.build_entry(conn, gid))
