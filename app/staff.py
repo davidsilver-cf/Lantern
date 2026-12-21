@@ -10,6 +10,7 @@ import dataclasses
 import hashlib
 import hmac
 import json
+from urllib.parse import quote
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -21,6 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import pledges as pledge_math
 from . import allocations, charts
+from . import customers as cust
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -548,34 +550,153 @@ def donors(request: Request, q: str = ""):
     return render(request, "donors.html", nav="donors", donors=items, q=q)
 
 
+def campfire_tenant(conn) -> int | None:
+    row = rows(conn, "SELECT tenant_id FROM campfire_connection WHERE revoked_at IS NULL "
+                     "ORDER BY connected_at DESC LIMIT 1")
+    return row[0]["tenant_id"] if row else None
+
+
+def customer_choices(conn) -> dict:
+    """What the donor form and donor page need to offer Campfire customers."""
+    tenant = campfire_tenant(conn)
+    items = rows(conn, """
+        SELECT c.id, c.name, c.email, d.name AS linked_to FROM campfire_customer c
+        LEFT JOIN donor d ON d.campfire_customer_id = c.id
+        WHERE c.tenant_id = %s ORDER BY lower(c.name)
+    """, (tenant,)) if tenant else []
+    synced = rows(conn, "SELECT max(synced_at) AS at FROM campfire_customer WHERE tenant_id = %s",
+                  (tenant,))[0]["at"] if tenant else None
+    return {"cf_connected": tenant is not None, "cf_customers": items, "cf_synced": synced}
+
+
+def parse_customer_choice(value: str) -> str | int | None:
+    """'new' = create in Campfire, a number = link that customer, blank = not now."""
+    value = (value or "").strip()
+    if value == "new":
+        return "new"
+    if value.isdigit():
+        return int(value)
+    return None
+
+
+def apply_customer_choice(conn, donor_id: int, choice) -> str | None:
+    """Link or create the donor's Campfire customer. Returns an error to show, or None."""
+    if choice is None:
+        return None
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    tenant = campfire_tenant(conn)
+    if tenant is None:
+        return "Connect a Campfire workspace before linking customers."
+    donor = one(conn, "SELECT * FROM donor WHERE id = %s", (donor_id,))
+    if choice == "new":
+        try:
+            c = cust.create_customer(campfire_client(tenant), donor)
+        except (cust.CustomerError, oauth.OAuthError) as exc:
+            return str(exc)
+        cust.remember(conn, tenant, c)
+        conn.execute("UPDATE donor SET campfire_customer_id = %s WHERE id = %s", (c["id"], donor_id))
+        return None
+    if not one(conn, "SELECT id FROM campfire_customer WHERE id = %s AND tenant_id = %s", (choice, tenant)):
+        return "That customer isn't in Lantern's copy of the Campfire list. Refresh the list and try again."
+    other = cust.linked_elsewhere(conn, choice, donor_id)
+    if other:
+        return f"That Campfire customer is already linked to {other}."
+    conn.execute("UPDATE donor SET campfire_customer_id = %s WHERE id = %s", (choice, donor_id))
+    return None
+
+
 @staff.get("/donors/new", response_class=HTMLResponse)
 def donor_new_form(request: Request):
-    return render(request, "donor_form.html", nav="donors", donor={}, error=None)
+    with db(request) as conn:
+        cc = customer_choices(conn)
+    return render(request, "donor_form.html", nav="donors", donor={}, error=None,
+                  customer_choice="new" if cc["cf_connected"] else "", **cc)
 
 
 @staff.post("/donors/new")
 def donor_new(
     request: Request, name: str = Form(...), kind: str = Form("individual"),
     email: str = Form(""), phone: str = Form(""), address: str = Form(""), notes: str = Form(""),
+    customer: str = Form(""),
 ):
+    choice = parse_customer_choice(customer)
     if kind not in DONOR_KINDS or not name.strip():
+        with db(request) as conn:
+            cc = customer_choices(conn)
         return render(request, "donor_form.html", status_code=400, nav="donors",
                       donor={"name": name, "kind": kind, "email": email, "phone": phone,
                              "address": address, "notes": notes},
-                      error="A donor needs a name and a type.")
+                      customer_choice=customer, error="A donor needs a name and a type.", **cc)
     with db(request) as conn:
+        if isinstance(choice, int):
+            other = cust.linked_elsewhere(conn, choice, None)
+            if other:
+                cc = customer_choices(conn)
+                return render(request, "donor_form.html", status_code=400, nav="donors",
+                              donor={"name": name, "kind": kind, "email": email, "phone": phone,
+                                     "address": address, "notes": notes},
+                              customer_choice=customer, error=f"That Campfire customer is already linked to {other}.",
+                              **cc)
         donor_id = conn.execute("""
             INSERT INTO donor (kind, name, email, phone, address, notes)
             VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
         """, (kind, name.strip(), email.strip() or None, phone.strip() or None,
               address.strip() or None, notes.strip() or None)).fetchone()[0]
+    with db(request) as conn:
+        err = apply_customer_choice(conn, donor_id, choice)
+    if err:
+        return RedirectResponse(f"/donors/{donor_id}?cf_error={quote(err)}", status_code=303)
     return RedirectResponse(f"/donors/{donor_id}", status_code=303)
 
 
+@staff.post("/donors/{donor_id}/customer")
+def donor_customer(request: Request, donor_id: int, customer: str = Form(""), action: str = Form("link")):
+    with db(request) as conn:
+        one(conn, "SELECT id FROM donor WHERE id = %s", (donor_id,))
+        if action == "unlink":
+            conn.execute("UPDATE donor SET campfire_customer_id = NULL WHERE id = %s", (donor_id,))
+            return RedirectResponse(f"/donors/{donor_id}", status_code=303)
+        choice = "new" if action == "create" else parse_customer_choice(customer)
+        if choice is None:
+            return RedirectResponse(f"/donors/{donor_id}?cf_error={quote('Pick a customer to link.')}",
+                                    status_code=303)
+        err = apply_customer_choice(conn, donor_id, choice)
+    if err:
+        return RedirectResponse(f"/donors/{donor_id}?cf_error={quote(err)}", status_code=303)
+    return RedirectResponse(f"/donors/{donor_id}", status_code=303)
+
+
+@staff.post("/campfire/customers/refresh")
+def customers_refresh(request: Request, back: str = Form("/donors")):
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    if not back.startswith("/") or back.startswith("//"):
+        back = "/donors"
+    sep = "&" if "?" in back else "?"
+    with db(request) as conn:
+        tenant = campfire_tenant(conn)
+    if tenant is None:
+        return RedirectResponse(f"{back}{sep}cf_error={quote('Connect a Campfire workspace first.')}",
+                                status_code=303)
+    try:
+        found = cust.fetch_customers(campfire_client(tenant))
+    except (cust.CustomerError, oauth.OAuthError) as exc:
+        return RedirectResponse(f"{back}{sep}cf_error={quote(str(exc))}", status_code=303)
+    with db(request) as conn:
+        cust.save_customers(conn, tenant, found)
+    return RedirectResponse(back, status_code=303)
+
+
 @staff.get("/donors/{donor_id}", response_class=HTMLResponse)
-def donor_detail(request: Request, donor_id: int):
+def donor_detail(request: Request, donor_id: int, cf_error: str | None = None):
     with db(request) as conn:
         donor = one(conn, "SELECT * FROM donor WHERE id = %s", (donor_id,))
+        cc = customer_choices(conn)
+        linked = rows(conn, "SELECT id, name, email FROM campfire_customer WHERE id = %s",
+                      (donor["campfire_customer_id"],)) if donor["campfire_customer_id"] else []
         gifts = rows(conn, """
             SELECT g.*, f.number || ' ' || f.name AS fund FROM gift g JOIN fund f ON f.id = g.fund_id
             WHERE g.donor_id = %s ORDER BY g.gift_date DESC, g.id DESC
@@ -591,7 +712,8 @@ def donor_detail(request: Request, donor_id: int):
     year_chart = charts.bar_columns([y["label"] for y in chart_years], [y["total"] for y in chart_years],
                                     "Given", h=200) if years else None
     return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=gifts,
-                  pledges=donor_pledges, total=total, years=years, year_chart=year_chart, rf=rf)
+                  pledges=donor_pledges, total=total, years=years, year_chart=year_chart, rf=rf,
+                  cf_error=cf_error, cf_linked=linked[0] if linked else None, **cc)
 
 
 # ---------- gifts ----------

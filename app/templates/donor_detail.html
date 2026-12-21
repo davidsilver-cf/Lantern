@@ -1,14 +1,25 @@
-{% extends "base.html" %}{% from "_posted.html" import posted %}
+{% extends "base.html" %}{% from "_posted.html" import posted %}{% import "_customer.html" as cf with context %}
 {% block title %}{{ donor.name }}{% endblock %}
 {% block main_attrs %} data-collapsible="donor"{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ donor.name }}</h1><div class="sub">{{ DONOR_KINDS[donor.kind] }} · {{ total|money }} given</div></div>
   <div class="actions"><a class="btn ghost" href="/donors/{{ donor.id }}/statement">Year-end statement</a><a class="btn ghost" href="/pledges/new?donor_id={{ donor.id }}">New pledge</a><a class="btn" href="/gifts/new?donor_id={{ donor.id }}">Record a gift</a></div></div>
+{% if cf_error %}<p class="error" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
 <div class="grid cols-2">
 <div class="panel"><h2>Contact</h2><dl class="facts">
   <dt>Email</dt><dd>{{ donor.email or "" }}</dd><dt>Phone</dt><dd>{{ donor.phone or "" }}</dd>
   <dt>Address</dt><dd style="white-space:pre-line">{{ donor.address or "" }}</dd>
-  <dt>Campfire customer</dt><dd>{% if donor.campfire_customer_id %}{{ donor.campfire_customer_id }}{% else %}<span class="badge">Not linked yet</span>{% endif %}</dd>
+  <dt>Campfire customer</dt><dd>{% if donor.campfire_customer_id %}{% if cf_linked %}{{ cf_linked.name }} {% endif %}<span class="badge ok">#{{ donor.campfire_customer_id }}</span>
+      <form method="post" action="/donors/{{ donor.id }}/customer" class="inline"><input type="hidden" name="action" value="unlink"><button class="linkish">Unlink</button></form>
+    {% elif donor.demo %}<span class="badge">Sample donor, never sent to Campfire</span>
+    {% elif cf_connected %}<span class="badge warn">Not linked</span>
+      <form method="post" action="/donors/{{ donor.id }}/customer" class="cust-link">
+        <select name="customer" aria-label="Existing Campfire customer">{{ cf.options("", allow_new=False, allow_none=False) }}</select>
+        <button class="btn ghost" name="action" value="link" {{ 'disabled' if not cf_customers }}>Link</button>
+        <button class="btn" name="action" value="create">Create in Campfire</button>
+      </form>
+      <div>{{ cf.refresh("/donors/" ~ donor.id) }}</div>
+    {% else %}<span class="badge">Not linked</span> <span class="hint">Connect Campfire to link</span>{% endif %}</dd>
   {% if donor.notes %}<dt>Notes</dt><dd>{{ donor.notes }}</dd>{% endif %}
 </dl></div>
 <div class="panel"><h2>Pledges</h2>

@@ -337,3 +337,14 @@ ALTER TABLE distribution ADD COLUMN IF NOT EXISTS source_pool_id INTEGER REFEREN
 -- start = money that arrives in the period buys in at the previous valuation and counts for the whole period.
 ALTER TABLE pool ADD COLUMN IF NOT EXISTS share_method TEXT NOT NULL DEFAULT 'adb';
 ALTER TABLE pool_valuation ADD COLUMN IF NOT EXISTS share_method TEXT;
+
+-- Campfire customers (Dave, 2026-12-20): a donor links to one Campfire customer,
+-- created from Lantern or picked from this copy of the workspace's customer list.
+CREATE TABLE IF NOT EXISTS campfire_customer (
+    id          BIGINT PRIMARY KEY,
+    tenant_id   BIGINT NOT NULL,
+    name        TEXT NOT NULL,
+    email       TEXT,
+    status      TEXT,
+    synced_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);

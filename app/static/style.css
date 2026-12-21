@@ -266,3 +266,8 @@ tr[hidden] { display: none; }
 .min-all { display: flex; gap: 12px; justify-content: flex-end; margin: -8px 0 10px; font-size: 12px; }
 .min-all .linkish { background: none; border: 0; padding: 0; color: var(--muted); font: inherit; cursor: pointer; text-decoration: underline; }
 .min-all .linkish:hover { color: var(--ink); }
+
+/* Campfire customer link (donor page and form) */
+button.linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+.cust-link { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; }
+.cust-link select { flex: 1 1 200px; min-width: 0; }
