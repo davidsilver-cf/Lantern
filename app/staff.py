@@ -882,7 +882,8 @@ def connected_tenant_entity(conn):
 
 
 @staff.get("/gifts/{gift_id}/receipt", response_class=HTMLResponse)
-def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, posted: int = 0):
+def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, posted: int = 0,
+                 invest_error: str | None = None, invested: int = 0):
     with db(request) as conn:
         lead = one(conn, "SELECT donation_id FROM gift WHERE id = %s", (gift_id,))
         donation_id = lead["donation_id"] or gift_id
@@ -896,9 +897,13 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
         head = letterhead(conn)
         entry = gift_journals.build_entry(conn, donation_id)
         why = gift_journals.blocker(lines)
+        transfer = gift_journals.build_transfer(conn, donation_id)
+        transfer_why = gift_journals.transfer_blocker(lines, entry)
         tenant, _ = connected_tenant_entity(conn)
     return render(request, "receipt.html", nav="gifts", gift=gift, lines=lines, letterhead=head,
-                  entry=entry, blocked=why, connected=tenant is not None, post_error=post_error, posted=posted)
+                  entry=entry, blocked=why, connected=tenant is not None, post_error=post_error, posted=posted,
+                  transfer=transfer, transfer_blocked=transfer_why, invest_error=invest_error, invested=invested,
+                  today=date.today())
 
 
 @staff.post("/gifts/{gift_id}/post")
@@ -921,6 +926,33 @@ def gift_post(request: Request, gift_id: int):
     if e.status == "failed":
         return gift_receipt(request, donation_id, post_error=e.error)
     return RedirectResponse(f"/gifts/{donation_id}/receipt?posted=1#journal", status_code=303)
+
+
+@staff.post("/gifts/{gift_id}/invest")
+async def gift_invest(request: Request, gift_id: int):
+    """Post the entry that moves the donation from Gifts awaiting investment into its pools."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    form = await request.form()
+    with db(request) as conn:
+        donation_id = one(conn, "SELECT donation_id FROM gift WHERE id = %s", (gift_id,))["donation_id"] or gift_id
+        try:
+            invested_on = date.fromisoformat(str(form.get("invested_on") or ""))
+        except ValueError:
+            return gift_receipt(request, donation_id, invest_error="Enter the date the money was invested.")
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return gift_receipt(request, donation_id, invest_error="Connect a Campfire workspace first.")
+        client = campfire_client(tenant)
+        try:
+            accounts = coa.fetch_all(client)
+            e = gift_journals.post_transfer(conn, client, donation_id, accounts, entity, invested_on)
+        except (journals.JournalError, coa.CoaError, oauth.OAuthError) as exc:
+            return gift_receipt(request, donation_id, invest_error=str(exc))
+    if e.status == "failed":
+        return gift_receipt(request, donation_id, invest_error=e.error)
+    return RedirectResponse(f"/gifts/{donation_id}/receipt?invested=1#transfer", status_code=303)
 
 
 # ---------- pledges ----------

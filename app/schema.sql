@@ -366,6 +366,17 @@ CREATE TABLE IF NOT EXISTS gift_journal (
     posted_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- The entry that moves a donation from Gifts awaiting investment into its pools,
+-- posted with a button once the money is invested (Dave, 2026-12-20). Claimed
+-- before posting so it never posts twice.
+CREATE TABLE IF NOT EXISTS gift_transfer (
+    donation_id     INTEGER PRIMARY KEY,
+    invested_on     DATE NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'posting',  -- posting, posted
+    campfire_je_id  BIGINT,
+    error           TEXT,
+    posted_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- Allocation records (Dave, 2026-12-21): a named split across funds, in percents
 -- that add to 100, so staff don't list the funds on every gift or distribution.
 -- A record can belong to a donor; each donor can mark one as their default.
