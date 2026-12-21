@@ -12,7 +12,7 @@ WHOAMI_PATH = "/users/api/get-user-permissions"
 
 # Least privilege for the endowment engine: post journal entries, read the
 # ledger, tags and statements. Override with CAMPFIRE_SCOPES if needed.
-DEFAULT_SCOPES = "accounts:write journal_entries:write transactions:read tags:read reports:read vendors:read"
+DEFAULT_SCOPES = "accounts:write journal_entries:write transactions:read tags:read reports:read vendors:write"
 
 
 @dataclass(frozen=True)
