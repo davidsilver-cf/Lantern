@@ -15,7 +15,7 @@
 <div class="grid cols-3-1">
   <div class="panel"><h2>Value over time</h2><p class="chart-sub">Ending valuation each period against the money contributed, net of distributions</p>{{ charts.value }}</div>
   <div class="panel"><h2>Who owns the pool</h2><p class="chart-sub">Each fund's share of the ending valuation at {{ latest.period_end }}</p>{{ charts.mix }}
-    <div class="wide"><table style="margin-top:12px">{% for h in charts.mix_rows %}<tr><td><span class="key box" style="background:{{ h.color }};margin-right:8px"></span><a href="/funds/{{ h.fund_id }}">{{ h.fund }}</a></td><td class="num">{{ h.closing_balance|money }}</td><td class="num">{{ h.ownership|pct }}</td></tr>{% endfor %}</table></div></div>
+    <div class="wide"><table style="margin-top:12px">{% for h in charts.mix_rows %}<tr><td><span class="key box" style="background:{{ h.color }};margin-right:8px"></span>{% if h.fund_id %}<a href="/funds/{{ h.fund_id }}">{{ h.fund }}</a>{% else %}{{ h.fund }}{% endif %}</td><td class="num">{{ h.closing_balance|money }}</td><td class="num">{{ h.ownership|pct }}</td></tr>{% endfor %}</table></div></div>
 </div>
 <div class="grid cols-2">
   <div class="panel"><h2>What changed the value</h2><p class="chart-sub">Contributions, income and gains above the line; fees and losses below</p>{{ charts.change }}</div>
