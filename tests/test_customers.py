@@ -58,7 +58,12 @@ def test_payload_carries_contact_and_address():
                     "external_id": "lantern-donor-4", "company_name": "Reyes Foundation",
                     "email": "give@reyes.org", "phone_number": "555-0100",
                     "billing_addressee": "Reyes Foundation", "billing_address_street_1": "12 Elm St",
-                    "billing_address_street_2": "Springfield, IL 62701"}
+                    "billing_city": "Springfield", "billing_state": "IL", "billing_zip_code": "62701"}
+    two = cust.customer_payload({"id": 5, "name": "Ann", "address": "1 Main St\nSuite 4\nAny town NY 10022-1234"})
+    assert (two["billing_address_street_1"], two["billing_address_street_2"], two["billing_city"],
+            two["billing_state"], two["billing_zip_code"]) == ("1 Main St", "Suite 4", "Any town", "NY", "10022-1234")
+    abroad = cust.customer_payload({"id": 6, "name": "Bo", "address": "5 Rue X\n75001 Paris"})
+    assert abroad["billing_address_street_2"] == "75001 Paris" and "billing_city" not in abroad
 
 
 def test_create_refuses_sample_donors_and_reports_permission():
