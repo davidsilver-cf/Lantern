@@ -9,6 +9,8 @@ customer record that pledges, invoices and journal lines point at.
 
 from __future__ import annotations
 
+import re
+
 from urllib.parse import urlsplit
 
 from .campfire import CampfireClient
@@ -59,6 +61,9 @@ def save_customers(conn, tenant_id: int, customers: list[dict]) -> int:
     return len(customers)
 
 
+CITY_STATE_ZIP = re.compile(r"^(.+?),?\s+([A-Za-z]{2})\.?\s+(\d{5}(?:-\d{4})?)$")
+
+
 def customer_payload(donor: dict) -> dict:
     """The Campfire customer body for a donor: name, contact details and mailing address."""
     body: dict = {"vendor_type": "customer", "name": donor["name"].strip(), "status": "ACTIVE",
@@ -72,6 +77,11 @@ def customer_payload(donor: dict) -> dict:
     lines = [ln.strip() for ln in (donor.get("address") or "").splitlines() if ln.strip()]
     if lines:
         body["billing_addressee"] = body["name"]
+        # A last line like "Springfield, IL 62704" fills city, state and zip.
+        found = CITY_STATE_ZIP.match(lines[-1]) if len(lines) > 1 else None
+        if found:
+            body["billing_city"], body["billing_state"], body["billing_zip_code"] = found.groups()
+            lines = lines[:-1]
         body["billing_address_street_1"] = lines[0]
         if len(lines) > 1:
             body["billing_address_street_2"] = ", ".join(lines[1:])
