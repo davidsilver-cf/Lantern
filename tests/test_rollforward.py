@@ -120,6 +120,7 @@ def test_pool_fund_and_donor_reports_tie(conn, monkeypatch):
         monkeypatch.setenv(k, v)
     with TestClient(app, base_url="https://testserver") as client:
         client.post("/login", data={"token": "admin"})
+        assert "No pool has been valued yet" in client.get("/").text
         for pool, end, mv, inc, real, fee in [
             (p1, "2026-03-31", "17400", "40", "15", "9"),
             (p3, "2026-03-31", "6100", "20", "0", "3"),
@@ -174,3 +175,13 @@ def test_pool_fund_and_donor_reports_tie(conn, monkeypatch):
         assert client.get(f"/funds/{f1}/rollforward.csv?start=2026-06-01&end=2026-01-01").status_code == 400
         fund_csv = client.get(f"/funds/{f1}/rollforward.csv?start=2026-01-01&end=2026-12-31").text.splitlines()
         assert fund_csv[0].startswith("Pool,") and fund_csv[-1].startswith("Total,") and len(fund_csv) == 4
+
+        # The Dashboard shows every pool together, one rollforward line per pool plus the total.
+        page = client.get("/?rf_start=2026-04-01&rf_end=2026-09-30").text
+        assert "All pools" in page and "$29,300.00" in page and "Return by period" in page
+        assert "Enter a valuation" not in page and "NAV per share" not in page and "Ending shares" not in page and "Valuation history" not in page
+        assert '"/rollforward.csv?start=2026-04-01&amp;end=2026-09-30"' in page
+        all_csv = client.get("/rollforward.csv?start=2026-01-01&end=2026-12-31").text.splitlines()
+        assert [ln.split(",")[0] for ln in all_csv] == ["Pool", "Pool 1", "Pool 3", "Total"]
+        held = staff.all_pools(conn)
+        assert sum(h["closing_balance"] for h in held["charts"]["mix_rows"]) == held["latest"]["market_value"]

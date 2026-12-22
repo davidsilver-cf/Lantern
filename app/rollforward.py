@@ -288,10 +288,19 @@ def donor_periods(conn, fund_id: int, pool_id: int, unitized: bool) -> dict[int,
     return out
 
 
-# ---------- the three reports ----------
+# ---------- the reports ----------
 
 def for_pool(conn, pool: dict, start: date, end: date) -> list[Line]:
     return [roll(pool_periods(conn, pool["id"]), start, end, pool["name"], unitized=pool["unitized"])]
+
+
+def for_all_pools(conn, start: date, end: date) -> list[Line]:
+    """One line per pool that has been valued."""
+    return [roll(pool_periods(conn, p["id"]), start, end, p["name"], f'/pools/{p["id"]}', p["unitized"])
+            for p in _rows(conn, """
+                SELECT id, name, unitized FROM pool p
+                WHERE EXISTS (SELECT 1 FROM pool_valuation v WHERE v.pool_id = p.id) ORDER BY name
+            """)]
 
 
 def _fund_pools(conn, fund_id: int) -> list[dict]:

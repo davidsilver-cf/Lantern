@@ -71,9 +71,14 @@ def nice_ticks(lo: float, hi: float, count: int = 4) -> list[float]:
     start = math.floor(lo / step) * step
     ticks, t = [], start
     while t < hi + step * 0.999:
-        ticks.append(round(t, 10))
+        ticks.append(round(t, 10) + 0.0)  # + 0.0 turns -0.0 into 0.0
         t += step
     return ticks
+
+
+def _labelled(i: int, n: int, step: int) -> bool:
+    """Every step-th period plus the last one, leaving out a label that would run into the last."""
+    return i == n - 1 or (i % step == 0 and n - 1 - i >= step * 0.7)
 
 
 def _tip(title: str, rows: list[tuple[str, str, str]]) -> str:
@@ -134,7 +139,7 @@ def line_chart(labels: list[str], series: list[Series], label: str, area_first: 
         parts.append(f'<text x="{left - 8}" y="{y(t) + 4:.1f}" text-anchor="end" class="tick">{tick_fmt(t)}</text>')
     step = max(1, math.ceil(n / 6))
     for i, lab in enumerate(labels):
-        if i % step == 0 or i == n - 1:
+        if _labelled(i, n, step):
             parts.append(f'<text x="{x(i):.1f}" y="{h - 6}" text-anchor="middle" class="tick">{escape(lab)}</text>')
     ends = []
     for k, s in enumerate(series):
@@ -195,7 +200,7 @@ def stacked_columns(labels: list[str], series: list[Series], label: str, w: int 
     step = max(1, math.ceil(n / 8))
     for i, lab in enumerate(labels):
         cx = left + band * (i + 0.5)
-        if i % step == 0 or i == n - 1:
+        if _labelled(i, n, step):
             parts.append(f'<text x="{cx:.1f}" y="{h - 6}" text-anchor="middle" class="tick">{escape(lab)}</text>')
         up, down = 0.0, 0.0
         segs = []
@@ -253,9 +258,11 @@ def bar_columns(labels: list[str], values: list, label: str, color: str = SERIES
     n = len(labels)
     band = pw / n
     bw = min(24.0, band * 0.6)
+    step = max(1, math.ceil(n / 8))
     for i, (lab, v) in enumerate(zip(labels, vals)):
         cx = left + band * (i + 0.5)
-        parts.append(f'<text x="{cx:.1f}" y="{h - 6}" text-anchor="middle" class="tick">{escape(lab)}</text>')
+        if _labelled(i, n, step):
+            parts.append(f'<text x="{cx:.1f}" y="{h - 6}" text-anchor="middle" class="tick">{escape(lab)}</text>')
         y0, y1 = sorted((y(0), y(v)))
         parts.append(_bar(cx - bw / 2, y0, bw, max(y1 - y0, 0.5), color, True, up=v >= 0))
         if i == n - 1 or v == max(vals):
@@ -280,22 +287,26 @@ def _bar(x: float, y: float, w: float, h: float, color: str, round_end: bool, up
     return f'<path d="{d}" style="fill:{color}"/>'
 
 
-def segmented_bar(parts: list[tuple[str, object]], label: str, max_parts: int = 8, legend: bool = True) -> Markup:
-    """One whole split into parts: a tall 28px bar with shares printed inside, plus a legend.
-
-    Parts keep their order (color follows the entity); past max_parts the smallest fold into Other.
-    """
-    items = [(name, float(v)) for name, v in parts if v and float(v) > 0]
-    if not items:
-        return Markup('<p class="muted">Nothing to show yet.</p>')
-    other = 0.0
+def fold(parts: list[tuple[str, object]], max_parts: int = 8) -> list[tuple[str, object, str]]:
+    """(name, value, color) for each part above zero, in order; past max_parts the smallest fold into Other."""
+    items = [(name, v) for name, v in parts if v and v > 0]
+    other = 0
     if len(items) > max_parts:
         keep = {name for name, _ in sorted(items, key=lambda c: -c[1])[: max_parts - 1]}
         other = sum(v for name, v in items if name not in keep)
         items = [(name, v) for name, v in items if name in keep]
     colored = [(name, v, SERIES[i]) for i, (name, v) in enumerate(items)]
-    if other:
-        colored.append(("Other", other, OTHER))
+    return colored + ([("Other", other, OTHER)] if other else [])
+
+
+def segmented_bar(parts: list[tuple[str, object]], label: str, max_parts: int = 8, legend: bool = True) -> Markup:
+    """One whole split into parts: a tall 28px bar with shares printed inside, plus a legend.
+
+    Parts keep their order (color follows the entity); past max_parts the smallest fold into Other.
+    """
+    colored = [(name, float(v), color) for name, v, color in fold(parts, max_parts)]
+    if not colored:
+        return Markup('<p class="muted">Nothing to show yet.</p>')
     total = sum(v for _, v, _ in colored)
     blocks, legend_items = [], []
     for name, v, color in colored:

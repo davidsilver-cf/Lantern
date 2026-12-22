@@ -32,7 +32,7 @@ from . import vendors as vendor_sync
 from . import coa
 from . import journals
 from . import reports
-from . import rollforward
+from . import overview, rollforward
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -250,18 +250,47 @@ def dashboard(request: Request):
             GROUP BY f.id ORDER BY given DESC, f.number LIMIT 6
         """)
         connected = rows(conn, "SELECT tenant_name FROM campfire_connection WHERE revoked_at IS NULL")
+        pools = all_pools(conn)
+        rf = rollforward_ctx(request, conn, "all", None, "/") if pools else None
     return render(request, "dashboard.html", nav="home", stats=stats, recent=recent,
-                  by_fund=by_fund, connected=connected)
+                  by_fund=by_fund, connected=connected, pools=pools, rf=rf)
+
+
+def all_pools(conn) -> dict | None:
+    """Every pool together, for the Dashboard: the pool page's tiles and charts on combined valuations."""
+    history = overview.combine(rows(conn, "SELECT * FROM pool_valuation ORDER BY period_end"))
+    if not history:
+        return None
+    latest = rows(conn, """
+        SELECT DISTINCT ON (pool_id) id, period_end FROM pool_valuation ORDER BY pool_id, period_end DESC
+    """)
+    holdings = rows(conn, """
+        SELECT a.fund_id, f.number || ' ' || f.name AS fund, sum(a.closing_balance) AS closing_balance
+        FROM pool_allocation a JOIN fund f ON f.id = a.fund_id
+        WHERE a.valuation_id = ANY(%s) GROUP BY a.fund_id, f.number, f.name HAVING sum(a.closing_balance) > 0
+        ORDER BY closing_balance DESC
+    """, ([v["id"] for v in latest],))
+    total = sum((h["closing_balance"] for h in holdings), Decimal(0))
+    for h in holdings:
+        h["ownership"] = h["closing_balance"] / total
+    dates = [v["period_end"] for v in latest]
+    return {"history": history, "latest": history[0], "funds": len(holdings),
+            "label": period_label(history[0]["period_end"], history[0]["frequency"]),
+            "from": min(dates), "to": max(dates),
+            "charts": pool_charts({"name": "All pools", "unitized": False}, history, holdings)}
 
 
 # ---------- rollforward ----------
 
 RF_SUB = {
+    "all": "Every pool from one date to another.",
     "pool": "The pool from one date to another.",
     "fund": "The fund's position in each pool from one date to another.",
     "donor": "The donor's share of each fund they gave to, across the fund's pools, from one date to another.",
 }
+RF_LABEL = {"all": "Pool", "pool": "Pool", "fund": "Pool", "donor": "Fund"}
 RF_EMPTY = {
+    "all": "No valuations yet.",
     "pool": "No valuations yet.",
     "fund": "The fund isn't in a pool yet.",
     "donor": "No gifts yet.",
@@ -269,6 +298,8 @@ RF_EMPTY = {
 
 
 def rollforward_lines(conn, kind: str, key, start: date, end: date) -> list:
+    if kind == "all":
+        return rollforward.for_all_pools(conn, start, end)
     if kind == "pool":
         return rollforward.for_pool(conn, key, start, end)
     if kind == "fund":
@@ -284,8 +315,10 @@ def rollforward_ctx(request: Request, conn, kind: str, key, base: str, today: da
                                                 request.query_params.get("rf_end"), today, fy_month)
     lines = rollforward_lines(conn, kind, key, start, end)
     ctx = rollforward.report(lines, start, end, None if kind == "pool" else "Total")
-    ctx.update(base=base, csv=f"{base}/rollforward.csv", presets=rollforward.presets(today, fy_month), error=error,
-               label={"pool": "Pool", "fund": "Pool", "donor": "Fund"}[kind], sub=RF_SUB[kind], empty=RF_EMPTY[kind])
+    if kind == "all":   # shares of different pools don't add up
+        ctx["shares"] = False
+    ctx.update(base=base, csv=f"{base.rstrip('/')}/rollforward.csv", presets=rollforward.presets(today, fy_month), error=error,
+               label=RF_LABEL[kind], sub=RF_SUB[kind], empty=RF_EMPTY[kind])
     return ctx
 
 
@@ -300,11 +333,17 @@ def rollforward_csv(conn, kind: str, key, name: str, start: str | None, end: str
     total = rollforward.add_up("Total", lines) if kind != "pool" and len(lines) > 1 else None
     buf = io.StringIO()
     out = csv.writer(buf)
-    out.writerow([{"pool": "Pool", "fund": "Pool", "donor": "Fund"}[kind]] + rollforward.CSV_HEADER[1:])
+    out.writerow([RF_LABEL[kind]] + rollforward.CSV_HEADER[1:])
     out.writerows(rollforward.csv_rows(lines, total))
     slug = "".join(ch if ch.isalnum() else "-" for ch in name.lower()).strip("-")
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="rollforward-{slug}-{s}-{e}.csv"'})
+
+
+@staff.get("/rollforward.csv")
+def all_pools_rollforward_csv(request: Request, start: str | None = None, end: str | None = None):
+    with db(request) as conn:
+        return rollforward_csv(conn, "all", None, "all pools", start, end)
 
 
 @staff.get("/pools/{pool_id}/rollforward.csv")
@@ -1413,7 +1452,14 @@ def pool_charts(pool: dict, history: list[dict], holdings: list[dict]) -> dict:
         running += v["net_flows"]
         invested.append(running)
     s = charts.SERIES
-    mix = sorted((h for h in holdings if h["closing_balance"] > 0), key=lambda h: h["fund"])[:8]
+    mix = [(h["fund"], h["closing_balance"]) for h in sorted(holdings, key=lambda h: h["fund"])]
+    by_name = {h["fund"]: h for h in holdings}
+    mix_rows = [dict(by_name[name], color=color) if name in by_name else
+                {"fund": name, "fund_id": None, "closing_balance": value, "color": color}
+                for name, value, color in charts.fold(mix)]
+    total = sum((v for _, v in mix), Decimal(0))
+    for row in mix_rows:
+        row.setdefault("ownership", row["closing_balance"] / total)
     out = {
         "value": charts.line_chart(labels, [
             charts.Series("Ending valuation", s[0], [v["market_value"] for v in hist]),
@@ -1427,8 +1473,8 @@ def pool_charts(pool: dict, history: list[dict], holdings: list[dict]) -> dict:
             charts.Series("Fees", s[4], [-(v["management_fee"] + v["other_fees"]) for v in hist]),
         ], "What changed the pool's value each period", total_name="Change in value"),
         # The table under the bar names each fund beside its color, so the bar needs no separate legend.
-        "mix": charts.segmented_bar([(h["fund"], h["closing_balance"]) for h in mix], "Fund ownership", legend=False),
-        "mix_rows": [dict(h, color=s[i]) for i, h in enumerate(mix)],
+        "mix": charts.segmented_bar(mix, "Fund ownership", legend=False),
+        "mix_rows": mix_rows,
     }
     if pool["unitized"]:
         out["nav"] = charts.line_chart(labels, [charts.Series("NAV per share", s[0], [v["unit_value"] for v in hist])],

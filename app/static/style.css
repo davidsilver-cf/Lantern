@@ -278,3 +278,8 @@ tr[hidden] { display: none; }
 button.linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 .cust-link { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; }
 .cust-link select { flex: 1 1 200px; min-width: 0; }
+
+/* Fund shares beside the Dashboard's ownership bar: long fund names wrap so the percent stays in view. */
+.wide table.owners td { padding: 8px 3px; }
+.wide table.owners td:first-child { white-space: normal; }
+.wide table.owners td.num { white-space: nowrap; }
