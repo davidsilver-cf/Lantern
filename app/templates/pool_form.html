@@ -19,6 +19,17 @@
     <input name="category" list="categories" value="{{ form.category }}" maxlength="80"></label>
   <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
   <div class="row">
+    <label>Style box <span class="hint">Size and style, or quality and rate sensitivity for bonds</span>
+      <select name="style_box"><option value="">Not set</option>
+      {% for kind, ax in STYLE_BOX_AXES.items() %}<optgroup label="{{ 'Stock funds: size and style' if kind == 'stock' else 'Bond funds: credit quality and interest-rate sensitivity' }}">
+      {% for k, b in STYLE_BOXES.items() if b.kind == kind %}<option value="{{ k }}" {{ 'selected' if form.style_box == k }}>{{ b.label }}</option>{% endfor %}
+      </optgroup>{% endfor %}</select></label>
+    <label>Morningstar risk <span class="hint">Compared with its category, from Morningstar</span>
+      <select name="risk"><option value="">Not set</option>
+      {% for k, v in POOL_RISKS.items() %}<option value="{{ k }}" {{ 'selected' if form.risk == k }}>{{ v }}</option>{% endfor %}
+      </select></label>
+  </div>
+  <div class="row">
     <label>Fund inception <span class="hint">When the fund started</span><input type="date" name="fund_inception" value="{{ form.fund_inception }}"></label>
     <label>Share class inception <span class="hint">When the share class you hold started</span><input type="date" name="share_class_inception" value="{{ form.share_class_inception }}"></label>
   </div>

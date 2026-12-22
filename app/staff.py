@@ -1484,7 +1484,26 @@ POOL_CATEGORIES = [
     "Global Bond", "Real Estate", "Commodities Broad Basket", "Moderate Allocation",
     "Global Allocation", "Multistrategy", "Money Market - Taxable",
 ]
-POOL_DETAIL_FIELDS = ["category", "fund_inception", "share_class_inception", "expense_gross",
+POOL_RISKS = {
+    "low": "Low", "below_average": "Below average", "average": "Average",
+    "above_average": "Above average", "high": "High",
+}
+# Morningstar style boxes. Stock funds: size down the side, style across the top.
+# Bond funds: credit quality down the side, interest-rate sensitivity across the top.
+STYLE_BOX_AXES = {
+    "stock": {"rows": ["Large", "Mid", "Small"], "cols": ["Value", "Blend", "Growth"]},
+    "bond": {"rows": ["High", "Medium", "Low"], "cols": ["Limited", "Moderate", "Extensive"]},
+}
+STYLE_BOXES: dict[str, dict] = {}
+for _kind, _ax in STYLE_BOX_AXES.items():
+    for _r, _row in enumerate(_ax["rows"]):
+        for _c, _col in enumerate(_ax["cols"]):
+            STYLE_BOXES[f"{_row}_{_col}".lower()] = {
+                "kind": _kind, "row": _r, "col": _c,
+                "label": f"{_row} {_col}" if _kind == "stock"
+                else f"{_row} quality, {_col.lower()} rate sensitivity"}
+TEMPLATES.env.globals.update(POOL_RISKS=POOL_RISKS, STYLE_BOXES=STYLE_BOXES, STYLE_BOX_AXES=STYLE_BOX_AXES)
+POOL_DETAIL_FIELDS = ["category", "risk", "style_box", "fund_inception", "share_class_inception", "expense_gross",
                       "expense_gross_asof", "expense_net", "expense_net_asof", "manager_vendor_id", "share_method"]
 SHARE_METHODS = {
     "adb": "Average daily balance: money counts from the day it arrives",
@@ -1571,6 +1590,14 @@ def pool_form_values(pool: dict) -> dict:
 
 def parse_pool_details(form: dict, vendor_names: dict[int, str]) -> dict:
     out: dict = {"category": form.get("category", "").strip() or None}
+    risk = form.get("risk", "").strip()
+    if risk and risk not in POOL_RISKS:
+        raise ValueError("Pick the Morningstar risk from the list")
+    out["risk"] = risk or None
+    box = form.get("style_box", "").strip()
+    if box and box not in STYLE_BOXES:
+        raise ValueError("Pick the style box from the list")
+    out["style_box"] = box or None
     for k in ("fund_inception", "share_class_inception", "expense_gross_asof", "expense_net_asof"):
         v = form.get(k, "").strip()
         try:
@@ -1631,7 +1658,8 @@ async def pool_edit(request: Request, pool_id: int):
             conn.execute("INSERT INTO pool_account (pool_id, role, number, name) VALUES (%s, %s, %s, %s)",
                          (pool_id, role, number, name))
         conn.execute("""
-            UPDATE pool SET category = %(category)s, fund_inception = %(fund_inception)s,
+            UPDATE pool SET category = %(category)s, risk = %(risk)s, style_box = %(style_box)s,
+                   fund_inception = %(fund_inception)s,
                    share_class_inception = %(share_class_inception)s, expense_gross = %(expense_gross)s,
                    expense_gross_asof = %(expense_gross_asof)s, expense_net = %(expense_net)s,
                    expense_net_asof = %(expense_net_asof)s, manager_vendor_id = %(manager_vendor_id)s,

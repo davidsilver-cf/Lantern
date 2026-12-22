@@ -17,7 +17,8 @@ NAMES = {42: "Vanguard Group", 77: "BlackRock"}
 def form(**kw):
     base = {"category": "Large Blend", "fund_inception": "1997-11-05", "share_class_inception": "2011-09-08",
             "expense_gross": "0.015", "expense_gross_asof": "2026-04-29", "expense_net": "0.015",
-            "expense_net_asof": "2026-04-29", "manager_vendor_id": "42"}
+            "expense_net_asof": "2026-04-29", "manager_vendor_id": "42", "risk": "below_average",
+            "style_box": "large_blend"}
     base.update(kw)
     return base
 
@@ -28,6 +29,7 @@ def test_parse_full_form():
     assert d["fund_inception"] == date(1997, 11, 5)
     assert d["expense_gross"] == Decimal("0.00015")
     assert d["manager_vendor_id"] == 42 and d["manager_name"] == "Vanguard Group"
+    assert d["risk"] == "below_average" and d["style_box"] == "large_blend"
 
 
 def test_parse_blank_form_clears_everything():
@@ -43,10 +45,21 @@ def test_parse_blank_form_clears_everything():
     ({"share_class_inception": "1990-01-01"}, "can't start before the fund"),
     ({"fund_inception": "2026-02-30"}, "real dates"),
     ({"manager_vendor_id": "999"}, "Campfire vendor list"),
+    ({"risk": "extreme"}, "Morningstar risk"),
+    ({"style_box": "huge_blend"}, "style box"),
 ])
 def test_parse_errors(kw, msg):
     with pytest.raises(ValueError, match=msg):
         staff.parse_pool_details(form(**kw), NAMES)
+
+
+def test_style_boxes_cover_both_grids():
+    stock = {k: b for k, b in staff.STYLE_BOXES.items() if b["kind"] == "stock"}
+    bond = {k: b for k, b in staff.STYLE_BOXES.items() if b["kind"] == "bond"}
+    assert len(stock) == len(bond) == 9
+    assert stock["large_blend"] == {"kind": "stock", "row": 0, "col": 1, "label": "Large Blend"}
+    assert stock["small_growth"]["row"] == 2 and stock["small_growth"]["col"] == 2
+    assert bond["high_moderate"]["label"] == "High quality, moderate rate sensitivity"
 
 
 def test_percent_sign_is_accepted():

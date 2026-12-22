@@ -44,6 +44,8 @@ SPEND_RATE = D("0.045")           # yearly spending distribution each July
 POOL_DETAILS = {
     "manager_name": "Vanguard",
     "category": "Global Moderate Allocation",
+    "style_box": "large_blend",
+    "risk": "average",
     "fund_inception": date(1994, 9, 30),
     "share_class_inception": date(1994, 9, 30),
     "expense_gross": D("0.0010"),
