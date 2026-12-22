@@ -104,6 +104,26 @@ def create_customer(client: CampfireClient, donor: dict) -> dict:
             "status": body.get("status")}
 
 
+def update_customer(client: CampfireClient, customer_id: int, donor: dict) -> dict:
+    """Send the donor's current name, contact details and address to their Campfire customer.
+    external_id and status are left as they are."""
+    body = {k: v for k, v in customer_payload(donor).items() if k not in ("external_id", "status", "vendor_type")}
+    # A cleared field should clear in Campfire too.
+    for key in ("email", "phone_number", "billing_addressee", "billing_address_street_1", "billing_address_street_2",
+                "billing_city", "billing_state", "billing_zip_code"):
+        body.setdefault(key, None)
+    if donor.get("kind") != "organization":
+        body.setdefault("company_name", None)
+    resp = client.patch(f"{VENDOR_PATH}/{customer_id}", json=body)
+    if resp.status_code == 403:
+        raise CustomerError("Campfire refused to update the customer. The Lantern app needs vendors:write.")
+    if resp.status_code not in (200, 201):
+        raise CustomerError(f"Campfire returned {resp.status_code} updating the customer: {resp.text[:300]}")
+    out = resp.json()
+    return {"id": customer_id, "name": out.get("name") or donor["name"], "email": out.get("email"),
+            "status": out.get("status")}
+
+
 def remember(conn, tenant_id: int, customer: dict) -> None:
     """Add one customer to the local list (after creating it) without a full refresh."""
     conn.execute("""

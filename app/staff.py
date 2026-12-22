@@ -733,7 +733,29 @@ def donor_edit(
         conn.execute("""UPDATE donor SET kind = %s, name = %s, email = %s, phone = %s, address = %s, notes = %s
                         WHERE id = %s""", (kind, name.strip(), email.strip() or None, phone.strip() or None,
                                            address.strip() or None, notes.strip() or None, donor_id))
+        err = sync_customer(conn, donor_id)
+    if err:
+        return RedirectResponse(f"/donors/{donor_id}?cf_error={quote(err)}", status_code=303)
     return RedirectResponse(f"/donors/{donor_id}", status_code=303)
+
+
+def sync_customer(conn, donor_id: int) -> str | None:
+    """After an edit, send the donor's details to their linked Campfire customer. Returns an error to show."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    donor = one(conn, "SELECT * FROM donor WHERE id = %s", (donor_id,))
+    if not donor["campfire_customer_id"] or donor["demo"]:
+        return None
+    tenant = campfire_tenant(conn)
+    if tenant is None:
+        return "Saved in Lantern. Connect Campfire to update the donor's Campfire customer too."
+    try:
+        c = cust.update_customer(campfire_client(tenant), int(donor["campfire_customer_id"]), donor)
+    except (cust.CustomerError, oauth.OAuthError) as exc:
+        return f"Saved in Lantern, but the Campfire customer wasn't updated. {exc}"
+    cust.remember(conn, tenant, c)
+    return None
 
 
 @staff.post("/donors/{donor_id}/customer")

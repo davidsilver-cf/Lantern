@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% import "_customer.html" as cf with context %}
 {% block title %}{{ "Edit " ~ donor.name if donor.id else "Add a donor" }}{% endblock %}
 {% block body %}
-<div class="head"><div><h1>{{ "Edit donor" if donor.id else "Add a donor" }}</h1><div class="sub">{% if donor.id %}Change the details Lantern keeps. Link or unlink the Campfire customer on the donor's page.{% else %}Lantern keeps the donor's details; Campfire gets a customer record for pledges, invoices and journals{% endif %}</div></div></div>
+<div class="head"><div><h1>{{ "Edit donor" if donor.id else "Add a donor" }}</h1><div class="sub">{% if donor.id %}Changes also go to the donor's linked Campfire customer when you save. Link or unlink the customer on the donor's page.{% else %}Lantern keeps the donor's details; Campfire gets a customer record for pledges, invoices and journals{% endif %}</div></div></div>
 <div class="panel">
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post" class="stack">

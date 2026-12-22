@@ -31,6 +31,12 @@ class FakeClient:
         self.posts.append((path, json))
         return httpx.Response(self.status, json=self.created or {})
 
+    patch_status = 200
+
+    def patch(self, path, json=None):
+        self.posts.append(("PATCH " + path, json))
+        return httpx.Response(self.patch_status, json={"id": 0, **(json or {})})
+
 
 def test_fetch_customers_keeps_only_customers_and_follows_pages():
     client = FakeClient([
@@ -112,6 +118,20 @@ def test_create_link_and_refuse_double_link(conn, monkeypatch):
         ada = staff.one(conn, "SELECT * FROM donor WHERE name = 'Ada'")
         assert ada["campfire_customer_id"] == 901
         assert fake.posts[0][1]["vendor_type"] == "customer" and fake.posts[0][1]["email"] == "ada@example.com"
+
+        # Editing a linked donor updates their Campfire customer; a refusal is shown, the edit is kept.
+        r = client.post(f"/donors/{ada['id']}/edit", follow_redirects=False,
+                        data={"name": "Ada Lovelace", "kind": "individual", "address": "1 Main St\nAny town, NY 10022"})
+        assert r.status_code == 303 and "cf_error" not in r.headers["location"]
+        path, body = fake.posts[-1]
+        assert path == "PATCH /coa/api/vendor/901" and body["name"] == "Ada Lovelace" and body["email"] is None
+        assert (body["billing_city"], body["billing_state"], body["billing_zip_code"]) == ("Any town", "NY", "10022")
+        assert "external_id" not in body and "vendor_type" not in body
+        fake.patch_status = 400
+        r = client.post(f"/donors/{ada['id']}/edit", follow_redirects=False, data={"name": "Ada L", "kind": "individual"})
+        assert "cf_error" in r.headers["location"] and "wasn" in client.get(r.headers["location"]).text
+        assert staff.one(conn, "SELECT name FROM donor WHERE id = %s", (ada["id"],))["name"] == "Ada L"
+        fake.posts = fake.posts[:1]
 
         r = client.post("/donors/new", follow_redirects=False, data={"name": "Bo", "kind": "individual", "customer": "700"})
         bo = staff.one(conn, "SELECT * FROM donor WHERE name = 'Bo'")
