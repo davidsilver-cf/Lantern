@@ -2,9 +2,18 @@
 {% block title %}Dashboard{% endblock %}
 {% block main_attrs %} data-collapsible="dashboard"{% endblock %}
 {% block body %}
-<div class="head"><div><h1>Dashboard</h1><div class="sub">Endowment activity at a glance</div></div>
+<div class="head"><div><h1>Dashboard</h1><div class="sub">Endowment activity at a glance{% if pools %}. Valuations add every pool together, and a pool keeps its last value until it's valued again.{% endif %}</div></div>
   <div class="actions"><a class="btn ghost" href="/pledges/new">New pledge</a><a class="btn" href="/gifts/new">Record a gift</a></div></div>
 {% if not connected %}<div class="callout">Lantern isn't connected to Campfire yet, so nothing has been posted to the ledger. <a href="/settings">Campfire connection</a></div>{% endif %}
+{% if pools %}{% set latest = pools.latest %}{% set charts = pools.charts %}{% set prev = pools.history[1] if pools.history|length > 1 else none %}{% set invested = pools.history|sum(attribute='net_flows') %}
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat"><div class="label">Ending valuation</div><div class="value hero">{{ latest.market_value|money }}</div>
+    <div class="note">{{ latest.pools }} pool{{ "" if latest.pools == 1 else "s" }}, valued {% if pools.from != pools.to %}{{ pools.from }} to {% endif %}{{ pools.to }}{% if prev and prev.market_value %} · {% set ch = (latest.market_value - prev.market_value) / prev.market_value %}<span class="delta {{ 'up' if ch >= 0 else 'down' }}">{{ '▲' if ch >= 0 else '▼' }} {{ ch|pct }}</span> vs prior{% endif %}</div></div>
+  <div class="stat"><div class="label">Last period return</div>{% set base = latest.opening_value + latest.net_flows %}<div class="value">{% if base > 0 %}{{ (latest.gain / base)|pct }}{% else %}—{% endif %}</div><div class="note">{{ latest.gain|signed }} net of fees · {{ pools.label }}{% if latest.pools_valued < latest.pools %} · {{ latest.pools_valued }} of {{ latest.pools }} pools valued{% endif %}</div></div>
+  <div class="stat"><div class="label">Growth over contributions</div><div class="value">{{ (latest.market_value - invested)|signed }}</div><div class="note">on {{ invested|money }} contributed, net</div></div>
+  <div class="stat"><div class="label">Funds</div><div class="value">{{ pools.funds }}</div><div class="note">holding a share of a pool</div></div>
+</div>
+{% endif %}
 <div class="grid cols-4" style="margin-bottom:18px">
   <div class="stat"><div class="label">Gifts this year</div><div class="value">{{ stats.gifts_ytd|money }}</div><div class="note">{{ stats.gift_count_ytd }} gifts</div></div>
   <div class="stat"><div class="label">Open pledges</div><div class="value">{{ stats.pledges_open|money }}</div><div class="note">Still to be paid</div></div>
@@ -23,23 +32,14 @@
     </table><p><a href="/funds">All funds</a></p>
   </div>
 </div>
-
-<div class="head" id="all-pools" style="margin-top:14px"><div><h1>All pools</h1><div class="sub">Every pool added together. A pool keeps its last value until it's valued again.</div></div><div class="actions"><a class="btn ghost" href="/pools">Pools</a></div></div>
-{% if pools %}{% set latest = pools.latest %}{% set charts = pools.charts %}{% set prev = pools.history[1] if pools.history|length > 1 else none %}{% set invested = pools.history|sum(attribute='net_flows') %}
-<div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Ending valuation</div><div class="value hero">{{ latest.market_value|money }}</div>
-    <div class="note">{{ latest.pools }} pool{{ "" if latest.pools == 1 else "s" }}, valued {% if pools.from != pools.to %}{{ pools.from }} to {% endif %}{{ pools.to }}{% if prev and prev.market_value %} · {% set ch = (latest.market_value - prev.market_value) / prev.market_value %}<span class="delta {{ 'up' if ch >= 0 else 'down' }}">{{ '▲' if ch >= 0 else '▼' }} {{ ch|pct }}</span> vs prior{% endif %}</div></div>
-  <div class="stat"><div class="label">Last period return</div>{% set base = latest.opening_value + latest.net_flows %}<div class="value">{% if base > 0 %}{{ (latest.gain / base)|pct }}{% else %}—{% endif %}</div><div class="note">{{ latest.gain|signed }} net of fees · {{ pools.label }}{% if latest.pools_valued < latest.pools %} · {{ latest.pools_valued }} of {{ latest.pools }} pools valued{% endif %}</div></div>
-  <div class="stat"><div class="label">Growth over contributions</div><div class="value">{{ (latest.market_value - invested)|signed }}</div><div class="note">on {{ invested|money }} contributed, net</div></div>
-  <div class="stat"><div class="label">Funds</div><div class="value">{{ pools.funds }}</div><div class="note">holding a share of a pool</div></div>
-</div>
+{% if pools %}
 <div class="grid cols-3-1">
   <div class="panel"><h2>Value over time</h2><p class="chart-sub">Ending valuation of all pools each period against the money contributed, net of distributions</p>{{ charts.value }}</div>
   <div class="panel"><h2>Who owns the pools</h2><p class="chart-sub">Each fund's share of all pools at their latest valuations</p>{{ charts.mix }}
     <div class="wide"><table class="owners" style="margin-top:12px">{% for h in charts.mix_rows %}<tr><td><span class="key box" style="background:{{ h.color }};margin-right:8px"></span>{% if h.fund_id %}<a href="/funds/{{ h.fund_id }}">{{ h.fund }}</a>{% else %}{{ h.fund }}{% endif %}</td><td class="num">{{ h.closing_balance|money }}</td><td class="num">{{ h.ownership|pct }}</td></tr>{% endfor %}</table></div></div>
 </div>
 <div class="grid cols-2">
-  <div class="panel"><h2>What changed the value</h2><p class="chart-sub">Contributions, income and gains above the line; fees and losses below</p>{{ charts.change }}</div>
+  <div class="panel"><h2>What changed the value</h2><p class="chart-sub">All pools: contributions, income and gains above the line; fees and losses below</p>{{ charts.change }}</div>
   <div class="panel"><h2>Return by period</h2><p class="chart-sub">Net change over beginning value plus contributions, for the pools valued in the period</p>{{ charts.returns }}</div>
 </div>
 {% include "_rollforward.html" %}
