@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_posted.html" import posted %}
 {% block title %}Pledge{% endblock %}
 {% block body %}
-<div class="head"><div><h1>Pledge from {{ pledge.donor }}</h1><div class="sub">{{ pledge.fund }} · made {{ pledge.pledge_date }}</div></div>
+<div class="head"><div><h1>Pledge from {{ pledge.donor }}</h1><div class="sub">{% if split|length > 1 %}Split across {{ split|length }} funds{% else %}{{ pledge.fund }}{% endif %} · made {{ pledge.pledge_date }}</div></div>
   <a class="btn" href="/gifts/new?pledge_id={{ pledge.id }}">Record a payment</a></div>
 {% if cf_error %}<p class="error" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
 {% if cf_note %}<p class="muted" style="margin:0 0 14px">{{ cf_note }}</p>{% endif %}
@@ -16,10 +16,16 @@
 <p class="muted">Lantern's schedule, used for present value.</p>
 <table><tr><th>#</th><th>Due</th><th class="num">Amount</th></tr>
 {% for r in schedule %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}</table></div>
+<div><div class="panel"><h2>Where the money goes</h2>
+<p class="muted">{% if alloc_name %}From the allocation "{{ alloc_name }}". {% endif %}Each payment is split this way{% if own_mix %} and invested by this pledge's own pool mix{% else %} and follows each fund's default pool mix{% endif %}.</p>
+<table><tr><th>Fund</th><th class="num">Share</th><th class="num">Pledged</th></tr>
+{% for x in split %}<tr><td>{{ x.fund }}</td><td class="num">{{ x.pct|mixpct }}</td><td class="num">{{ (pledge.total_amount * x.pct / 100)|money }}</td></tr>{% endfor %}</table>
+{% if own_mix %}<p class="muted" style="margin-top:10px">Pools: {% for m in own_mix %}{{ m.pool }} {{ m.pct|mixpct }}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+</div>
 <div class="panel"><h2>Payments</h2>
 {% if payments %}<table><tr><th>Date</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
 {% for g in payments %}<tr><td>{{ g.gift_date }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
-{% else %}<p class="muted">No payments yet.</p>{% endif %}</div>
+{% else %}<p class="muted">No payments yet.</p>{% endif %}</div></div>
 </div>
 <div class="panel" style="margin-top:18px"><h2>Campfire invoices</h2>
 {% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>
@@ -28,8 +34,8 @@
 <div style="margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px">
 {% if contract_blocker %}<p class="muted" style="margin:0">{{ contract_blocker }}</p>
 {% else %}<form method="post" action="/pledges/{{ pledge.id }}/campfire-contract" style="display:flex;gap:12px;align-items:center;margin:0">
-  <button class="btn">Create contract in Campfire</button>
-  <span class="muted">Sends {{ pledge.installments }} {{ pledge.frequency }} installment{{ "s" if pledge.installments != 1 }} of the {{ pledge.total_amount|money }} pledge, as Pending review. Nothing bills until you make it active in Campfire.</span>
+  <button class="btn" style="white-space:nowrap">Create contract{{ "s" if split|length > 1 }} in Campfire</button>
+  <span class="muted">Sends {{ pledge.installments }} {{ pledge.frequency }} installment{{ "s" if pledge.installments != 1 }} of the {{ pledge.total_amount|money }} pledge{% if split|length > 1 %} as {{ split|length }} contracts, one per fund, so each carries its fund's tags{% else %}, tagged with its fund{% endif %}, as Pending review. Nothing bills until you make {{ 'them' if split|length > 1 else 'it' }} active in Campfire.</span>
 </form>{% endif %}
 </div>{% endif %}
 <p class="muted">Campfire raises and collects the installment invoices. Lantern only reads them.

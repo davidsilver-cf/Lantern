@@ -97,18 +97,19 @@ def contracts_for(conn, customer_id: int) -> list[dict]:
     """, (customer_id,))
 
 
-def for_contract(conn, contract_id: int) -> dict:
-    """Invoices and live payments of one contract, with totals."""
+def for_contract(conn, contract_id: int | list[int]) -> dict:
+    """Invoices and live payments of a pledge's contract(s), with totals."""
+    ids = list(contract_id) if isinstance(contract_id, (list, tuple)) else [contract_id]
     from .staff import rows
 
-    invoices = rows(conn, """SELECT * FROM campfire_invoice WHERE revenue_contract = %s
+    invoices = rows(conn, """SELECT * FROM campfire_invoice WHERE revenue_contract = ANY(%s)
                              AND coalesce(status, '') NOT IN ('voided', 'VOIDED') ORDER BY invoice_date, id""",
-                    (contract_id,))
+                    (ids,))
     payments = rows(conn, """
         SELECT p.*, i.invoice_number FROM campfire_invoice_payment p JOIN campfire_invoice i ON i.id = p.invoice_id
-        WHERE i.revenue_contract = %s AND p.voided_date IS NULL ORDER BY p.payment_date, p.id
-    """, (contract_id,))
-    synced = rows(conn, "SELECT max(synced_at) AS at FROM campfire_invoice WHERE revenue_contract = %s", (contract_id,))
+        WHERE i.revenue_contract = ANY(%s) AND p.voided_date IS NULL ORDER BY p.payment_date, p.id
+    """, (ids,))
+    synced = rows(conn, "SELECT max(synced_at) AS at FROM campfire_invoice WHERE revenue_contract = ANY(%s)", (ids,))
     return {"invoices": invoices, "payments": payments,
             "billed": sum((i["total_amount"] for i in invoices), Decimal(0)),
             "collected": sum((p["amount"] for p in payments), Decimal(0)),
