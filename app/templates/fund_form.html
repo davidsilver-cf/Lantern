@@ -22,7 +22,9 @@
       out.textContent = t.toFixed(2).replace(/\.00$/, "") + "%"; out.classList.toggle("bad", Math.abs(t - 100) > 1e-9); };
     inputs.forEach(i => i.addEventListener("input", sum)); sum();
   })();</script>
-  <fieldset class="policy">
+  <label class="check"><input type="checkbox" name="is_operating" id="is_operating" {{ 'checked' if fund.is_operating }}> Operating fund (receives admin fees)</label>
+  <p class="muted" id="operating-note"{{ ' hidden' if not fund.is_operating }}>An operating fund spends by budget, so it has no spending policy, admin fee or underwater rule.</p>
+  <fieldset class="policy" data-endowment{{ ' hidden disabled' if fund.is_operating }}>
     <legend>Spending policy</legend>
     <p class="muted">Each fiscal year the fund may spend a percentage of its average value over a window of past quarter-ends or month-ends. Averaging over several years smooths out market swings, so spending stays steady. The organization's fiscal year ends in <strong>{{ MONTHS[fy_month - 1] }}</strong> (change it on the <a href="/funds">Funds</a> page).</p>
     <div class="row">
@@ -39,7 +41,7 @@
     </div>
     <div class="callout example" id="policy-example" data-fy-month="{{ fy_month }}"></div>
   </fieldset>
-  <fieldset class="policy">
+  <fieldset class="policy" data-endowment{{ ' hidden disabled' if fund.is_operating }}>
     <legend>Admin fee</legend>
     <p class="muted">A percent of the same average value that goes to the operating fund each year to cover the cost of managing the endowment. Operating funds don't pay it.</p>
     <div class="row">
@@ -49,7 +51,7 @@
         <select name="admin_fee_mode">{% for k, v in FEE_MODES.items() %}<option value="{{ k }}" {{ 'selected' if (fund.admin_fee_mode or 'included') == k }}>{{ v }}</option>{% endfor %}</select></label>
     </div>
   </fieldset>
-  <fieldset class="policy">
+  <fieldset class="policy" data-endowment{{ ' hidden disabled' if fund.is_operating }}>
     <legend>Underwater rule</legend>
     <p class="muted">A donor-restricted fund (permanently or temporarily restricted) is <strong>underwater</strong> when its value at the prior fiscal year end is below its historic gift value, the total its donors gave. UPMIFA lets a prudent board keep spending, but many policies pause or cut spending until the fund recovers. Board-designated and pass-through funds are not tested.</p>
     <div class="row">
@@ -59,10 +61,19 @@
         <input name="underwater_rate" value="{{ fund.underwater_rate_raw if fund.underwater_rate_raw is defined else ('%.2f'|format(fund.underwater_rate * 100) if fund.underwater_rate is not none else '') }}" inputmode="decimal"></label>
     </div>
   </fieldset>
-  <label class="check"><input type="checkbox" name="is_operating" {{ 'checked' if fund.is_operating }}> Operating fund (receives admin fees)</label>
   <div class="actions"><button class="btn">Save</button><a class="btn ghost" href="/funds/{{ fund.id }}">Cancel</a></div>
 </form></div>
 <script>
+// An operating fund spends by budget: hide the policy sections and leave them out of the save.
+(function () {
+  var box = document.getElementById('is_operating'), note = document.getElementById('operating-note');
+  function update() {
+    note.hidden = !box.checked;
+    document.querySelectorAll('[data-endowment]').forEach(function (el) { el.hidden = el.disabled = box.checked; });
+  }
+  box.addEventListener('change', update);
+  update();
+})();
 // Live plain-English example of the policy as it is being edited.
 (function () {
   var box = document.getElementById('policy-example'); if (!box) return;
