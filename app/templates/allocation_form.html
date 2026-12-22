@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit allocation' if form.id else 'New allocation' }}{% endblock %}
+{% block body %}
+<div class="head"><div><h1>{{ 'Edit allocation' if form.id else 'New allocation' }}</h1><div class="sub">A saved split across funds. On a gift or a distribution, type the total and Lantern splits it by these percents.</div></div></div>
+<div class="panel">
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" class="stack" action="{{ '/allocations/' ~ form.id if form.id else '/allocations/new' }}">
+  <div class="row">
+    <label>Name<input name="name" value="{{ form.name or '' }}" placeholder="For example, Ellison standard split" required></label>
+    <label>Donor <span class="hint">Leave as any donor for a split staff can use for anyone</span>
+      <select name="donor_id" {{ 'disabled' if form.id }} id="alloc-donor"><option value="">Any donor</option>
+      {% for d in donors %}<option value="{{ d.id }}" {{ 'selected' if form.donor_id == d.id }}>{{ d.name }}</option>{% endfor %}</select></label>
+  </div>
+  <fieldset class="policy" id="alloc-lines">
+    <legend>Funds</legend>
+    <table class="mix"><tr><th>Fund</th><th class="num">Percent</th><th></th></tr>
+    {% for l in form.lines %}<tr class="fund-line"><td><select name="fund_id" aria-label="Fund"><option value="">Pick a fund</option>{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if l.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></td>
+      <td class="num"><input name="pct" value="{{ l.pct or '' }}" inputmode="decimal" aria-label="Percent" class="pct line-pct"></td>
+      <td><button type="button" class="linkish remove-line">Remove</button></td></tr>{% endfor %}
+    <tr class="total"><td><button type="button" class="linkish" id="add-line">Add another fund</button></td><td class="num" id="pct-total"></td><td></td></tr></table>
+  </fieldset>
+  <label class="check" id="default-box"><input type="checkbox" name="make_default" value="1" {{ 'checked' if form.make_default }}> Make this the donor's default <span class="hint">Their gifts start from it</span></label>
+  <script>(() => {
+    const table = document.querySelector("#alloc-lines table"), out = document.getElementById("pct-total");
+    const donor = document.getElementById("alloc-donor"), box = document.getElementById("default-box");
+    const sum = () => { const t = [...document.querySelectorAll(".line-pct")].reduce((a, i) => a + (parseFloat(i.value) || 0), 0);
+      out.textContent = "Total " + (Math.round(t * 10000) / 10000) + "%"; out.classList.toggle("bad", Math.abs(t - 100) > 1e-9);
+      document.querySelectorAll(".remove-line").forEach(b => b.hidden = document.querySelectorAll(".fund-line").length < 2); };
+    const showBox = () => box.style.display = donor.value ? "" : "none"; donor.addEventListener("change", showBox); showBox();
+    table.addEventListener("input", sum);
+    table.addEventListener("click", e => {
+      if (e.target.id === "add-line") { const rows = document.querySelectorAll(".fund-line"), c = rows[rows.length - 1].cloneNode(true);
+        c.querySelector("select").value = ""; c.querySelector("input").value = ""; rows[rows.length - 1].after(c); sum(); c.querySelector("select").focus(); }
+      if (e.target.classList.contains("remove-line") && document.querySelectorAll(".fund-line").length > 1) { e.target.closest("tr").remove(); sum(); } });
+    sum();
+  })();</script>
+  <div class="actions"><button class="btn">Save allocation</button><a class="btn ghost" href="{{ '/donors/' ~ form.donor_id if form.donor_id else '/allocations' }}">Cancel</a></div>
+</form>
+{% if form.id %}<form method="post" action="/allocations/{{ form.id }}/delete" style="margin-top:14px"><button class="linkish">Delete this allocation</button> <span class="hint">Gifts and distributions already saved keep their funds and amounts</span></form>{% endif %}
+</div>
+{% endblock %}

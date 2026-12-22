@@ -377,6 +377,27 @@ CREATE TABLE IF NOT EXISTS gift_transfer (
     error           TEXT,
     posted_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Allocation records (Dave, 2026-12-21): a named split across funds, in percents
+-- that add to 100, so staff don't list the funds on every gift or distribution.
+-- A record can belong to a donor; each donor can mark one as their default.
+CREATE TABLE IF NOT EXISTS fund_allocation (
+    id          SERIAL PRIMARY KEY,
+    name        TEXT NOT NULL,
+    donor_id    INTEGER REFERENCES donor(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS fund_allocation_line (
+    allocation_id  INTEGER NOT NULL REFERENCES fund_allocation(id) ON DELETE CASCADE,
+    fund_id        INTEGER NOT NULL REFERENCES fund(id),
+    pct            NUMERIC(7,4) NOT NULL CHECK (pct > 0 AND pct <= 100),
+    PRIMARY KEY (allocation_id, fund_id)
+);
+ALTER TABLE donor ADD COLUMN IF NOT EXISTS default_allocation_id INTEGER REFERENCES fund_allocation(id) ON DELETE SET NULL;
+ALTER TABLE gift ADD COLUMN IF NOT EXISTS allocation_id INTEGER REFERENCES fund_allocation(id) ON DELETE SET NULL;
+-- A distribution split by an allocation is one request: the rows share request_id
+-- (the first row's id), like a split gift's donation_id.
+ALTER TABLE distribution ADD COLUMN IF NOT EXISTS request_id INTEGER;
+ALTER TABLE distribution ADD COLUMN IF NOT EXISTS allocation_id INTEGER REFERENCES fund_allocation(id) ON DELETE SET NULL;
 
 -- Morningstar risk and style box (Dave, 2026-12-21), shown in the pool's Details panel.
 -- risk: low | below_average | average | above_average | high (Morningstar Risk, vs. the category).

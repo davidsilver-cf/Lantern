@@ -27,6 +27,13 @@
 {% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.fund }}</a></td><td>{{ p.pledge_date }}</td><td class="num">{{ p.total_amount|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No pledges.</p>{% endif %}</div>
 </div>
+<div class="panel"><h2>Allocations</h2><div class="chart-sub">Saved splits across funds for this donor's gifts. The default fills in when you record a gift.</div>
+{% if allocs %}<table><tr><th>Name</th><th>Funds</th><th></th></tr>
+{% for a in allocs %}<tr><td><a href="/allocations/{{ a.id }}">{{ a.name }}</a>{% if a.is_default %} <span class="badge ok">Default</span>{% elif not a.donor_id %} <span class="muted">Any donor</span>{% endif %}</td>
+<td>{% for l in a.lines %}{{ l.fund }} {{ l.pct|percent }}{{ ", " if not loop.last }}{% endfor %}</td>
+<td>{% if a.donor_id and not a.is_default %}<form method="post" action="/donors/{{ donor.id }}/default-allocation" class="inline"><input type="hidden" name="allocation_id" value="{{ a.id }}"><button class="linkish">Make default</button></form>{% endif %}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No allocations yet.</p>{% endif %}
+<p style="margin:10px 0 0"><a href="/allocations/new?donor_id={{ donor.id }}">New allocation for {{ donor.name }}</a></p></div>
 <div class="panel"><h2>Giving by year</h2><div class="chart-sub">Calendar years, the period a donor's tax statement covers</div>
 {% if years %}<div style="max-width:760px;margin-bottom:8px">{{ year_chart }}</div>
 <table><tr><th>Year</th><th class="num">Gifts</th><th class="num">Given</th><th></th></tr>
