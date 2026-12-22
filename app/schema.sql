@@ -405,3 +405,32 @@ ALTER TABLE distribution ADD COLUMN IF NOT EXISTS allocation_id INTEGER REFERENC
 -- (high_moderate); see STYLE_BOXES in staff.py.
 ALTER TABLE pool ADD COLUMN IF NOT EXISTS risk       TEXT;
 ALTER TABLE pool ADD COLUMN IF NOT EXISTS style_box  TEXT;
+
+-- Pledge installments are billed by the pledge's Campfire (Revenue 2.0) contract and
+-- collected there (Dave, 2026-12-20): Lantern never posts them, it reads them back.
+-- A copy of the donor's contract-linked invoices and their payments, refreshed on demand.
+CREATE TABLE IF NOT EXISTS campfire_invoice (
+    id               BIGINT PRIMARY KEY,
+    tenant_id        BIGINT NOT NULL,
+    client_id        BIGINT NOT NULL,
+    revenue_contract BIGINT,
+    contract_label   TEXT,
+    invoice_number   TEXT,
+    invoice_date     DATE,
+    due_date         DATE,
+    total_amount     NUMERIC(14,2) NOT NULL DEFAULT 0,
+    amount_paid      NUMERIC(14,2) NOT NULL DEFAULT 0,
+    amount_due       NUMERIC(14,2) NOT NULL DEFAULT 0,
+    status           TEXT,
+    paid_date        DATE,
+    synced_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS campfire_invoice_payment (
+    id            BIGINT PRIMARY KEY,
+    invoice_id    BIGINT NOT NULL,
+    amount        NUMERIC(14,2) NOT NULL,
+    payment_date  DATE,
+    payment_type  TEXT,
+    voided_date   DATE,
+    synced_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
