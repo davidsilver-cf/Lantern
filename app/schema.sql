@@ -434,3 +434,8 @@ CREATE TABLE IF NOT EXISTS campfire_invoice_payment (
     voided_date   DATE,
     synced_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Pledge -> Campfire Revenue 2.0 contract (Dave, 2026-12-22): Lantern starts the contract,
+-- created as PENDING_REVIEW so staff check it in Campfire before it goes active and bills.
+ALTER TABLE pledge ADD COLUMN IF NOT EXISTS campfire_contract_error TEXT;
+INSERT INTO app_setting (key, value) VALUES ('campfire_pledge_product_id', '840507') ON CONFLICT (key) DO NOTHING;

@@ -1,37 +1,5 @@
 {% extends "base.html" %}{% from "_posted.html" import posted %}
-{% block title %}Pledge<div class="panel" style="margin-top:18px"><h2>Campfire invoices</h2>
-{% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>
-{% else %}
-<p class="muted">Campfire raises and collects the installment invoices. Lantern only reads them.
-{% if billed and billed.synced %}Last read {{ billed.synced.strftime("%b %-d, %Y") }}.{% endif %}</p>
-<form method="post" action="/pledges/{{ pledge.id }}/campfire-refresh" style="display:inline"><button class="btn ghost">Read from Campfire</button></form>
-{% if contracts %}
-<form method="post" action="/pledges/{{ pledge.id }}/contract" style="display:inline;margin-left:8px">
-  <label style="display:inline">Billed by
-  <select name="contract" style="width:auto;display:inline-block" onchange="this.form.submit()"><option value="">Pick the contract</option>
-  {% for c in contracts %}<option value="{{ c.id }}" {% if pledge.campfire_contract_id == c.id %}selected{% endif %}>{{ c.label or ("Contract " ~ c.id) }} · {{ c.invoices }} invoice{{ "s" if c.invoices != 1 }} · {{ c.billed|money }}</option>{% endfor %}
-  </select></label></form>
-{% elif not pledge.campfire_contract_id %}<p class="muted">No contract invoices read yet for this donor.</p>{% endif %}
-{% if billed %}
-<div class="grid" style="grid-template-columns:repeat(3,1fr);margin:14px 0">
-  <div class="stat"><div class="label">Invoiced</div><div class="value">{{ billed.billed|money }}</div></div>
-  <div class="stat"><div class="label">Collected</div><div class="value">{{ billed.collected|money }}</div></div>
-  <div class="stat"><div class="label">Not yet invoiced</div><div class="value">{{ (pledge.total_amount - billed.billed)|money }}</div></div>
-</div>
-<div class="grid cols-2">
-<div><h3>Invoices</h3>
-{% if billed.invoices %}<table><tr><th>Invoice</th><th>Date</th><th>Due</th><th class="num">Amount</th><th class="num">Paid</th><th>Status</th></tr>
-{% for i in billed.invoices %}<tr><td>{{ i.invoice_number or i.id }}</td><td>{{ i.invoice_date }}</td><td>{{ i.due_date }}</td><td class="num">{{ i.total_amount|money }}</td><td class="num">{{ i.amount_paid|money }}</td><td>{{ (i.status or "")|replace("_", " ") }}</td></tr>{% endfor %}</table>
-{% else %}<p class="muted">None yet.</p>{% endif %}</div>
-<div><h3>Payments</h3>
-{% if billed.payments %}<table><tr><th>Date</th><th>Invoice</th><th>Type</th><th class="num">Amount</th></tr>
-{% for p in billed.payments %}<tr><td>{{ p.payment_date }}</td><td>{{ p.invoice_number }}</td><td>{{ (p.payment_type or "")|replace("_", " ")|lower }}</td><td class="num">{{ p.amount|money }}</td></tr>{% endfor %}</table>
-{% else %}<p class="muted">None yet.</p>{% endif %}</div>
-</div>
-{% endif %}
-{% endif %}
-</div>
-{% endblock %}
+{% block title %}Pledge{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Pledge from {{ pledge.donor }}</h1><div class="sub">{{ pledge.fund }} · made {{ pledge.pledge_date }}</div></div>
   <a class="btn" href="/gifts/new?pledge_id={{ pledge.id }}">Record a payment</a></div>
@@ -56,6 +24,14 @@
 <div class="panel" style="margin-top:18px"><h2>Campfire invoices</h2>
 {% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>
 {% else %}
+{% if not pledge.campfire_contract_id %}
+<div style="margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px">
+{% if contract_blocker %}<p class="muted" style="margin:0">{{ contract_blocker }}</p>
+{% else %}<form method="post" action="/pledges/{{ pledge.id }}/campfire-contract" style="display:flex;gap:12px;align-items:center;margin:0">
+  <button class="btn">Create contract in Campfire</button>
+  <span class="muted">Sends {{ pledge.installments }} {{ pledge.frequency }} installment{{ "s" if pledge.installments != 1 }} of the {{ pledge.total_amount|money }} pledge, as Pending review. Nothing bills until you make it active in Campfire.</span>
+</form>{% endif %}
+</div>{% endif %}
 <p class="muted">Campfire raises and collects the installment invoices. Lantern only reads them.
 {% if billed and billed.synced %}Last read {{ billed.synced.strftime("%b %-d, %Y") }}.{% endif %}</p>
 <form method="post" action="/pledges/{{ pledge.id }}/campfire-refresh" style="display:inline"><button class="btn ghost">Read from Campfire</button></form>

@@ -24,7 +24,7 @@ from . import pledges as pledge_math
 from . import allocations, charts
 from . import customers as cust
 from . import fund_allocations, gift_journals
-from . import pledge_invoices
+from . import pledge_contracts, pledge_invoices
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -1148,9 +1148,11 @@ def pledge_detail(request: Request, pledge_id: int):
         contracts = pledge_invoices.contracts_for(conn, int(customer_id)) if customer_id else []
         billed = pledge_invoices.for_contract(conn, int(pledge["campfire_contract_id"])) \
             if pledge["campfire_contract_id"] else None
+        contract_blocker = pledge_contracts.blocker(pledge_contracts.load(conn, pledge_id))
     paid = sum((g["amount"] for g in payments), Decimal(0))
     return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, schedule=sched,
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
+                  contract_blocker=contract_blocker,
                   cf_error=request.query_params.get("cf_error"), cf_note=request.query_params.get("cf_note"))
 
 
@@ -1175,6 +1177,26 @@ def pledge_campfire_refresh(request: Request, pledge_id: int):
         except (pledge_invoices.InvoiceError, oauth.OAuthError) as exc:
             return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
     note = f"Read {n} contract invoice{'s' if n != 1 else ''} from Campfire."
+    return RedirectResponse(f"{back}?cf_note={quote(note)}", status_code=303)
+
+
+@staff.post("/pledges/{pledge_id}/campfire-contract")
+def pledge_create_contract(request: Request, pledge_id: int):
+    """Start the pledge's Revenue 2.0 contract in Campfire, as Pending review."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    back = f"/pledges/{pledge_id}"
+    with db(request) as conn:
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return RedirectResponse(f"{back}?cf_error={quote('Connect Campfire first.')}", status_code=303)
+        try:
+            cid = pledge_contracts.create(conn, campfire_client(tenant), pledge_id, entity)
+        except (pledge_contracts.ContractError, oauth.OAuthError) as exc:
+            return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
+    note = (f"Created Campfire contract {cid} as Pending review. Check it in Campfire under Revenue, "
+            "then make it active to start billing.")
     return RedirectResponse(f"{back}?cf_note={quote(note)}", status_code=303)
 
 

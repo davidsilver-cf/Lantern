@@ -34,7 +34,9 @@ ACTIVITY_TAGS = [
 ]
 
 # Settings that come from the connected Campfire workspace (DS - Lantern).
-CAMPFIRE_SETTINGS = {"campfire_entity_id": "66745"}
+CAMPFIRE_SETTINGS = {"campfire_entity_id": "66745",
+                     # product "Pledge installment" (invoice + rev rec account 12500 Pledges Receivable)
+                     "campfire_pledge_product_id": "840507"}
 
 FUNDS = [
     # number, name, restriction, operating, pool, Campfire tag id (Endowment Fund group)
