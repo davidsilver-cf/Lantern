@@ -270,3 +270,35 @@ def test_tables_carry_dates_for_the_filter(conn, monkeypatch):
         assert "data-filterable" in page and 'data-date="2026-03-02"' in page and "/static/tables.js" in page
         assert "data-filterable" in client.get(f"/pools/{fund['pool_id']}").text
         assert client.get("/static/tables.js").status_code == 200
+
+
+@needs_db
+def test_operating_fund_needs_no_spend_policy(conn, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    p = pools(conn)
+    fund = staff.one(conn, "SELECT * FROM fund WHERE number = '101'")
+    url = f"/funds/{fund['id']}"
+    monkeypatch.setenv("DATABASE_URL", DB_URL + ("&" if "?" in DB_URL else "?") + "options=-csearch_path%3Dmp_test")
+    for k, v in {"ADMIN_TOKEN": "admin", "TOKEN_ENCRYPTION_KEY": "k", "APP_BASE_URL": "https://lantern.example.com"}.items():
+        monkeypatch.setenv(k, v)
+    base = {"name": fund["name"], "restriction": "board", f"pct_{p['Pool 1']['id']}": "100"}
+    with TestClient(app, base_url="https://testserver") as client:
+        client.post("/login", data={"token": "admin"})
+        assert "Spendable at policy" in client.get(url).text
+        # Without the box, the policy is still required.
+        assert client.post(f"{url}/edit", data=base).status_code == 400
+        # With it, none of the policy fields are needed, and the saved policy is left alone.
+        ok = client.post(f"{url}/edit", data={**base, "is_operating": "on"}, follow_redirects=False)
+        assert ok.status_code == 303
+        saved = staff.one(conn, "SELECT * FROM fund WHERE id = %s", (fund["id"],))
+        assert saved["is_operating"] and saved["restriction"] == "board"
+        policy = ("spend_rate", "spend_periods", "spend_unit", "spend_lag_months", "underwater_rule", "admin_fee_rate")
+        assert [saved[k] for k in policy] == [fund[k] for k in policy]
+        page = client.get(url).text
+        assert "Spends by budget" in page and "Spendable at policy" not in page and "pane-spd" not in page
+        assert "Spends by budget" in client.get("/funds").text
+        # Other mistakes still show the form, with the stored policy ready if the box is unchecked.
+        bad = client.post(f"{url}/edit", data={**base, "is_operating": "on", "name": " "})
+        assert bad.status_code == 400 and "Give the fund a name" in bad.text and 'value="4.50"' in bad.text

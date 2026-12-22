@@ -8,7 +8,8 @@
   <div class="stat"><div class="label">Value in pools</div><div class="value hero">{% if value %}{{ value.closing_balance|money }}{% else %}—{% endif %}</div><div class="note">{% if value %}{{ value.pools }} pool{{ "" if value.pools == 1 else "s" }}, latest at {{ value.period_end }}{% else %}Not valued yet{% endif %}</div></div>
   <div class="stat"><div class="label">Lifetime gifts</div><div class="value">{{ stats.total_gifts|money }}</div><div class="note">{{ gifts|length }} gift{{ "" if gifts|length == 1 else "s" }} from {{ donors|length }} donor{{ "" if donors|length == 1 else "s" }}</div></div>
   <div class="stat"><div class="label">Investment return</div><div class="value">{{ stats.growth|signed }}</div><div class="note">income and gains net of fees, all periods</div></div>
-  <div class="stat"><div class="label">Spendable at policy</div><div class="value">{% if stats.spend is not none %}{{ stats.spend|money }}{% else %}—{% endif %}</div><div class="note">FY ending {{ spend.fy_end }}{% if spend.underwater %} · <span class="badge warn">Underwater</span>{% endif %}{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %} · <a href="#pane-spd" onclick="document.getElementById('tx-spd').checked = true">How it's worked out</a></div></div>
+{% if fund.is_operating %}  <div class="stat"><div class="label">Spending</div><div class="value">By budget</div><div class="note">No spending policy{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %}</div></div>
+{% else %}  <div class="stat"><div class="label">Spendable at policy</div><div class="value">{% if stats.spend is not none %}{{ stats.spend|money }}{% else %}—{% endif %}</div><div class="note">FY ending {{ spend.fy_end }}{% if spend.underwater %} · <span class="badge warn">Underwater</span>{% endif %}{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %} · <a href="#pane-spd" onclick="document.getElementById('tx-spd').checked = true">How it's worked out</a></div></div>{% endif %}
 </div>
 {% if charts.value %}<div class="grid cols-3-1">
   <div class="panel"><h2>Value over time</h2><p class="chart-sub">The fund's value across its pools each period against the gifts it has received</p>{{ charts.value }}</div>
@@ -35,7 +36,7 @@
 <div class="grid cols-2">
 <div class="panel"><h2>Fund details</h2><dl class="facts">
   <dt>Restriction</dt><dd>{{ RESTRICTIONS[fund.restriction] }}</dd>
-  <dt>Spend policy</dt><dd>{{ policy_text }}</dd>
+  <dt>Spend policy</dt><dd>{{ policy_text or "Spends by budget" }}</dd>
   <dt>Default allocation</dt><dd>{% if mix %}{% for m in mix %}<a href="/pools/{{ m.pool_id }}">{{ m.pool }}</a> {{ m.pct|mixpct }}{{ " · " if not loop.last }}{% endfor %}{% else %}<span class="badge warn">Not set</span>{% endif %}</dd>
   <dt>Value in pools</dt><dd>{% if value %}{{ value.closing_balance|money }} <a href="#positions">by pool</a>{% else %}<span class="muted">Not valued yet</span>{% endif %}</dd>
   <dt>Operating fund</dt><dd>{{ "Yes" if fund.is_operating else "No" }}</dd>
