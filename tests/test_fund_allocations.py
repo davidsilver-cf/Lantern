@@ -91,3 +91,19 @@ def test_donor_default_allocation_fills_gifts_and_splits_distributions(app_clien
     client.post(f"/allocations/{alloc}/delete")
     assert staff.rows(conn, "SELECT count(*) AS n FROM gift")[0]["n"] == 2
     assert staff.rows(conn, "SELECT default_allocation_id FROM donor")[0]["default_allocation_id"] is None
+
+
+def test_donor_edit_changes_details_only(app_client):
+    conn, client = app_client
+    donor = conn.execute("INSERT INTO donor (name, campfire_customer_id) VALUES ('Old name', 77) RETURNING id").fetchone()[0]
+    page = client.get(f"/donors/{donor}").text
+    assert f"/donors/{donor}/edit" in page
+    form = client.get(f"/donors/{donor}/edit").text
+    assert "Edit donor" in form and "Old name" in form and "Save changes" in form
+    bad = client.post(f"/donors/{donor}/edit", data={"name": " ", "kind": "individual"})
+    assert bad.status_code == 400
+    r = client.post(f"/donors/{donor}/edit", follow_redirects=False,
+                    data={"name": "New name", "kind": "individual", "email": "a@example.org", "address": "1 Main St"})
+    assert r.status_code == 303
+    d = staff.rows(conn, "SELECT * FROM donor WHERE id = %s", (donor,))[0]
+    assert (d["name"], d["email"], d["address"], d["campfire_customer_id"]) == ("New name", "a@example.org", "1 Main St", 77)
