@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% import "_customer.html" as cf with context %}
-{% block title %}Add a donor{% endblock %}
+{% block title %}{{ "Edit " ~ donor.name if donor.id else "Add a donor" }}{% endblock %}
 {% block body %}
-<div class="head"><div><h1>Add a donor</h1><div class="sub">Lantern keeps the donor's details; Campfire gets a customer record for pledges, invoices and journals</div></div></div>
+<div class="head"><div><h1>{{ "Edit donor" if donor.id else "Add a donor" }}</h1><div class="sub">{% if donor.id %}Change the details Lantern keeps. Link or unlink the Campfire customer on the donor's page.{% else %}Lantern keeps the donor's details; Campfire gets a customer record for pledges, invoices and journals{% endif %}</div></div></div>
 <div class="panel">
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post" class="stack">
@@ -15,9 +15,9 @@
   </div>
   <label>Mailing address <span class="hint">Printed on receipts</span><textarea name="address" rows="3">{{ donor.address or '' }}</textarea></label>
   <label>Notes<textarea name="notes" rows="2">{{ donor.notes or '' }}</textarea></label>
-  {% if cf_connected %}<label>Campfire customer <span class="hint">Create one from this donor, or link one that already exists</span>
+  {% if donor.id %}{% elif cf_connected %}<label>Campfire customer <span class="hint">Create one from this donor, or link one that already exists</span>
     <select name="customer">{{ cf.options(customer_choice) }}</select></label>
   {% else %}<p class="hint">Connect a Campfire workspace to create or link this donor's Campfire customer.</p>{% endif %}
-  <div class="actions"><button class="btn">Add donor</button><a class="btn ghost" href="/donors">Cancel</a></div>
-</form>{% if cf_connected %}<p style="margin:10px 0 0">{{ cf.refresh("/donors/new") }}</p>{% endif %}</div>
+  <div class="actions"><button class="btn">{{ "Save changes" if donor.id else "Add donor" }}</button><a class="btn ghost" href="{{ '/donors/' ~ donor.id if donor.id else '/donors' }}">Cancel</a></div>
+</form>{% if cf_connected and not donor.id %}<p style="margin:10px 0 0">{{ cf.refresh("/donors/new") }}</p>{% endif %}</div>
 {% endblock %}

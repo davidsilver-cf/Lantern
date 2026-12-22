@@ -3,7 +3,7 @@
 {% block main_attrs %} data-collapsible="donor"{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ donor.name }}</h1><div class="sub">{{ DONOR_KINDS[donor.kind] }} · {{ total|money }} given</div></div>
-  <div class="actions"><a class="btn ghost" href="/donors/{{ donor.id }}/statement">Year-end statement</a><a class="btn ghost" href="/pledges/new?donor_id={{ donor.id }}">New pledge</a><a class="btn" href="/gifts/new?donor_id={{ donor.id }}">Record a gift</a></div></div>
+  <div class="actions"><a class="btn ghost" href="/donors/{{ donor.id }}/edit">Edit</a><a class="btn ghost" href="/donors/{{ donor.id }}/statement">Year-end statement</a><a class="btn ghost" href="/pledges/new?donor_id={{ donor.id }}">New pledge</a><a class="btn" href="/gifts/new?donor_id={{ donor.id }}">Record a gift</a></div></div>
 {% if cf_error %}<p class="error" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
 <div class="grid cols-2">
 <div class="panel"><h2>Contact</h2><dl class="facts">
@@ -11,7 +11,7 @@
   <dt>Address</dt><dd style="white-space:pre-line">{{ donor.address or "" }}</dd>
   <dt>Campfire customer</dt><dd>{% if donor.campfire_customer_id %}{% if cf_linked %}{{ cf_linked.name }} {% endif %}<span class="badge ok">#{{ donor.campfire_customer_id }}</span>
       <form method="post" action="/donors/{{ donor.id }}/customer" class="inline"><input type="hidden" name="action" value="unlink"><button class="linkish">Unlink</button></form>
-    {% elif donor.demo %}<span class="badge">Sample donor, never sent to Campfire</span>
+    {% elif donor.demo %}<span class="badge">Sample donor, never sent to Campfire</span> <span class="hint">To make a Campfire customer, <a href="/donors/new">add a real donor</a>.</span>
     {% elif cf_connected %}<span class="badge warn">Not linked</span>
       <form method="post" action="/donors/{{ donor.id }}/customer" class="cust-link">
         <select name="customer" aria-label="Existing Campfire customer">{{ cf.options("", allow_new=False, allow_none=False) }}</select>

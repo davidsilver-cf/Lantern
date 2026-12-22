@@ -709,6 +709,33 @@ def donor_new(
     return RedirectResponse(f"/donors/{donor_id}", status_code=303)
 
 
+@staff.get("/donors/{donor_id}/edit", response_class=HTMLResponse)
+def donor_edit_form(request: Request, donor_id: int):
+    with db(request) as conn:
+        donor = one(conn, "SELECT * FROM donor WHERE id = %s", (donor_id,))
+    return render(request, "donor_form.html", nav="donors", donor=donor, error=None,
+                  customer_choice="", cf_connected=False, cf_customers=[], cf_synced=None)
+
+
+@staff.post("/donors/{donor_id}/edit")
+def donor_edit(
+    request: Request, donor_id: int, name: str = Form(...), kind: str = Form("individual"),
+    email: str = Form(""), phone: str = Form(""), address: str = Form(""), notes: str = Form(""),
+):
+    """The donor's details. The Campfire customer link is changed on the donor's page."""
+    if kind not in DONOR_KINDS or not name.strip():
+        return render(request, "donor_form.html", status_code=400, nav="donors",
+                      donor={"id": donor_id, "name": name, "kind": kind, "email": email, "phone": phone,
+                             "address": address, "notes": notes},
+                      customer_choice="", cf_connected=False, cf_customers=[], cf_synced=None,
+                      error="A donor needs a name and a type.")
+    with db(request) as conn:
+        conn.execute("""UPDATE donor SET kind = %s, name = %s, email = %s, phone = %s, address = %s, notes = %s
+                        WHERE id = %s""", (kind, name.strip(), email.strip() or None, phone.strip() or None,
+                                           address.strip() or None, notes.strip() or None, donor_id))
+    return RedirectResponse(f"/donors/{donor_id}", status_code=303)
+
+
 @staff.post("/donors/{donor_id}/customer")
 def donor_customer(request: Request, donor_id: int, customer: str = Form(""), action: str = Form("link")):
     with db(request) as conn:
