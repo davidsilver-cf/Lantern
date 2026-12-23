@@ -24,7 +24,7 @@ from . import pledges as pledge_math
 from . import allocations, charts
 from . import customers as cust
 from . import fund_allocations, gift_journals
-from . import pledge_contracts, pledge_invoices
+from . import pledge_contracts, pledge_invoices, pledge_split
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -867,7 +867,13 @@ def gift_new_form(request: Request, donor_id: int | None = None, pledge_id: int 
         gift = {"donor_id": donor_id, "pledge_id": pledge_id, "gift_date": date.today().isoformat(), "method": "check"}
         if pledge_id:
             p = one(conn, "SELECT donor_id, fund_id FROM pledge WHERE id = %s", (pledge_id,))
-            gift.update(donor_id=p["donor_id"], fund_id=p["fund_id"], allocation_id="none")  # the pledge's fund, not the default split
+            # The pledge's own split (not the donor's default), for the next amount due.
+            due = pledge_split.next_due(conn, pledge_id)
+            gift.update(donor_id=p["donor_id"], fund_id=p["fund_id"], allocation_id="none",
+                        lines=pledge_split.payment_lines(conn, pledge_id, due) if due else None)
+            mix = pledge_split.pool_mix(conn, pledge_id)
+            if mix:
+                gift.update(custom_allocation=True, mix={k: format(v.normalize(), "f") for k, v in mix.items()})
     return render(request, "gift_form.html", nav="gifts", gift=gift, error=None, **lists)
 
 
@@ -934,8 +940,6 @@ def gift_new(
             if custom:
                 raise ValueError("A gift split across funds follows each fund's default pool mix. "
                                  "Untick its own allocation, or record the funds as separate gifts.")
-            if pledge:
-                raise ValueError("A pledge payment goes to the pledge's one fund")
         with db(request) as conn:
             mixes = allocations.all_mixes(conn)
             if custom:
@@ -1062,6 +1066,9 @@ def pledge_form_lists(conn) -> dict:
     return {
         "donors": rows(conn, "SELECT id, name FROM donor ORDER BY name"),
         "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
+        "pools": rows(conn, "SELECT id, name, unitized FROM pool ORDER BY name"),
+        "mixes": {f: {p: format(v.normalize(), "f") for p, v in m.items()} for f, m in allocations.all_mixes(conn).items()},
+        "allocs": alloc_choices(conn),
     }
 
 
@@ -1069,7 +1076,10 @@ def pledge_form_lists(conn) -> dict:
 def pledges(request: Request):
     with db(request) as conn:
         items = rows(conn, """
-            SELECT p.*, d.name AS donor, f.number || ' ' || f.name AS fund,
+            SELECT p.*, d.name AS donor,
+                   CASE WHEN (SELECT count(*) FROM pledge_fund pf WHERE pf.pledge_id = p.id) > 1
+                        THEN 'Split across ' || (SELECT count(*) FROM pledge_fund pf WHERE pf.pledge_id = p.id) || ' funds'
+                        ELSE f.number || ' ' || f.name END AS fund,
                    coalesce((SELECT sum(amount) FROM gift WHERE pledge_id = p.id), 0) AS paid
             FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
             ORDER BY p.pledge_date DESC, p.id DESC
@@ -1088,48 +1098,101 @@ def pledge_new_form(request: Request, donor_id: int | None = None):
 
 
 @staff.post("/pledges/new")
-def pledge_new(
-    request: Request, donor_id: int = Form(...), fund_id: int = Form(...),
-    pledge_date: str = Form(...), total_amount: str = Form(...), installments: int = Form(...),
-    frequency: str = Form(...), first_due: str = Form(...), discount_rate: str = Form("0"),
-    action: str = Form("preview"),
-):
-    form = locals().copy()
-    form.pop("request")
+async def pledge_new_post(request: Request):
+    form = await request.form()
+    raw = dict(form)
+    return pledge_new(request, raw)
+
+
+def pledge_split_choice(conn, raw: dict) -> tuple[list[tuple[int, Decimal]], int | None, dict | None]:
+    """The fund percents, the allocation record used (if any) and a pool mix of its own (if any)."""
+    donor_id = int(raw.get("donor_id") or 0)
+    alloc = str(raw.get("allocation_id", "")).strip()
+    if alloc.isdigit():
+        if not rows(conn, "SELECT 1 FROM fund_allocation WHERE id = %s AND (donor_id IS NULL OR donor_id = %s)",
+                    (int(alloc), donor_id)):
+            raise ValueError("Pick one of this donor's allocations, or one fund")
+        pcts = [(l["fund_id"], l["pct"]) for l in fund_allocations.lines(conn, int(alloc))]
+        if not pcts:
+            raise ValueError("That allocation has no funds yet")
+        alloc_id = int(alloc)
+    else:
+        fund = str(raw.get("fund_id", "")).strip()
+        if not fund.isdigit():
+            raise ValueError("Pick a fund, or an allocation that splits the pledge")
+        pcts, alloc_id = [(int(fund), Decimal(100))], None
+    mix = None
+    if raw.get("custom_allocation"):
+        if len(pcts) > 1:
+            raise ValueError("A pledge split across funds follows each fund's default pool mix. "
+                             "Untick its own allocation, or pledge to one fund.")
+        mix = allocations.parse_mix(raw, [p["id"] for p in rows(conn, "SELECT id FROM pool")])
+    else:
+        mixes = allocations.all_mixes(conn)
+        for fund_id, _ in pcts:
+            if not mixes.get(fund_id):
+                name = one(conn, "SELECT number || ' ' || name AS n FROM fund WHERE id = %s", (fund_id,))["n"]
+                raise ValueError(f"{name} has no default pool mix yet. Set one on the fund"
+                                 + (", or give this pledge its own." if len(pcts) == 1 else "."))
+    return sorted(pcts, key=lambda x: -x[1]), alloc_id, mix
+
+
+def pledge_new(request: Request, raw: dict):
+    keys = ("donor_id", "fund_id", "allocation_id", "pledge_date", "total_amount", "installments", "frequency",
+            "first_due", "discount_rate")
+    form = {k: str(raw.get(k, "") or "") for k in keys}
+    for k in ("donor_id", "fund_id"):
+        form[k] = int(form[k]) if form[k].isdigit() else None
+    form["custom_allocation"] = bool(raw.get("custom_allocation"))
+    form["mix"] = {int(k[4:]): v for k, v in raw.items() if k.startswith("pct_") and k[4:].isdigit()}
+    action = raw.get("action", "preview")
     try:
-        total = parse_amount(total_amount, "Pledge amount")
-        made = parse_date(pledge_date, "Pledge date")
-        first = parse_date(first_due, "First payment date")
+        if not form["donor_id"]:
+            raise ValueError("Pick a donor")
+        total = parse_amount(form["total_amount"], "Pledge amount")
+        made = parse_date(form["pledge_date"], "Pledge date")
+        first = parse_date(form["first_due"], "First payment date")
         if first < made:
             raise ValueError("The first payment can't be before the pledge date")
         try:
-            rate = Decimal(discount_rate or "0") / 100
+            installments = int(form["installments"])
+        except ValueError:
+            raise ValueError("Installments must be a whole number") from None
+        try:
+            rate = Decimal(form["discount_rate"] or "0") / 100
         except InvalidOperation:
             raise ValueError("Discount rate must be a number") from None
-        sched = pledge_math.schedule(total, installments, frequency, first, made, rate)
+        sched = pledge_math.schedule(total, installments, form["frequency"], first, made, rate)
+        with db(request) as conn:
+            pcts, alloc_id, mix = pledge_split_choice(conn, raw)
+            names = {f["id"]: f"{f['number']} {f['name']}" for f in rows(conn, "SELECT id, number, name FROM fund")}
     except ValueError as exc:
         with db(request) as conn:
             lists = pledge_form_lists(conn)
         return render(request, "pledge_form.html", status_code=400, nav="pledges", form=form,
                       preview=None, error=str(exc), **lists)
     pv = pledge_math.present_value(sched)
+    split = [{"fund": names[f], "pct": p, "amount": a}
+             for (f, p), (_, a) in zip(pcts, fund_allocations.split(total, pcts))]
     if action != "save":
         with db(request) as conn:
             lists = pledge_form_lists(conn)
         return render(request, "pledge_form.html", nav="pledges", form=form,
-                      preview={"rows": sched, "pv": pv, "total": total, "discount": total - pv},
+                      preview={"rows": sched, "pv": pv, "total": total, "discount": total - pv, "split": split},
                       error=None, **lists)
     with db(request) as conn:
         pledge_id = conn.execute("""
             INSERT INTO pledge (donor_id, fund_id, pledge_date, total_amount, installments, frequency,
-                                first_due, discount_rate, present_value)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
-        """, (donor_id, fund_id, made, total, installments, frequency, first, rate, pv)).fetchone()[0]
+                                first_due, discount_rate, present_value, allocation_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+        """, (form["donor_id"], pcts[0][0], made, total, installments, form["frequency"], first, rate, pv,
+              alloc_id)).fetchone()[0]
         for r in sched:
             conn.execute(
                 "INSERT INTO pledge_installment (pledge_id, seq, due_date, amount) VALUES (%s, %s, %s, %s)",
                 (pledge_id, r.seq, r.due_date, r.amount),
             )
+        pledge_split.save(conn, pledge_id, pcts, mix)
     return RedirectResponse(f"/pledges/{pledge_id}", status_code=303)
 
 
@@ -1146,13 +1209,22 @@ def pledge_detail(request: Request, pledge_id: int):
         donor = one(conn, "SELECT campfire_customer_id, demo FROM donor WHERE id = %s", (pledge["donor_id"],))
         customer_id = donor["campfire_customer_id"]
         contracts = pledge_invoices.contracts_for(conn, int(customer_id)) if customer_id else []
-        billed = pledge_invoices.for_contract(conn, int(pledge["campfire_contract_id"])) \
-            if pledge["campfire_contract_id"] else None
+        contract_ids = [r["campfire_contract_id"] for r in rows(
+            conn, "SELECT campfire_contract_id FROM pledge_contract WHERE pledge_id = %s ORDER BY fund_id", (pledge_id,))]
+        if pledge["campfire_contract_id"] and pledge["campfire_contract_id"] not in contract_ids:
+            contract_ids.append(pledge["campfire_contract_id"])
+        billed = pledge_invoices.for_contract(conn, contract_ids) if contract_ids else None
         contract_blocker = pledge_contracts.blocker(pledge_contracts.load(conn, pledge_id))
+        split = pledge_split.funds(conn, pledge_id)
+        own_mix = pledge_split.pool_mix(conn, pledge_id)
+        pool_names = {r["id"]: r["name"] for r in rows(conn, "SELECT id, name FROM pool")}
+        alloc_name = one(conn, "SELECT name FROM fund_allocation WHERE id = %s", (pledge["allocation_id"],))["name"] \
+            if pledge["allocation_id"] else None
     paid = sum((g["amount"] for g in payments), Decimal(0))
     return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, schedule=sched,
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
-                  contract_blocker=contract_blocker,
+                  contract_blocker=contract_blocker, split=split, alloc_name=alloc_name,
+                  own_mix=[{"pool": pool_names[k], "pct": v} for k, v in own_mix.items()],
                   cf_error=request.query_params.get("cf_error"), cf_note=request.query_params.get("cf_note"))
 
 
@@ -1192,11 +1264,12 @@ def pledge_create_contract(request: Request, pledge_id: int):
         if tenant is None or entity is None:
             return RedirectResponse(f"{back}?cf_error={quote('Connect Campfire first.')}", status_code=303)
         try:
-            cid = pledge_contracts.create(conn, campfire_client(tenant), pledge_id, entity)
+            made = pledge_contracts.create(conn, campfire_client(tenant), pledge_id, entity)
         except (pledge_contracts.ContractError, oauth.OAuthError) as exc:
             return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
-    note = (f"Created Campfire contract {cid} as Pending review. Check it in Campfire under Revenue, "
-            "then make it active to start billing.")
+    which = f"contract {made[0]}" if len(made) == 1 else f"{len(made)} contracts, one per fund,"
+    note = (f"Created Campfire {which} as Pending review. Check them in Campfire under Revenue, "
+            "then make them active to start billing.")
     return RedirectResponse(f"{back}?cf_note={quote(note)}", status_code=303)
 
 

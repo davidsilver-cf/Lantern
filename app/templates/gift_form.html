@@ -64,7 +64,7 @@
     const options = keep => { const d = +donorSel.value, mine = allocs.filter(a => a.donor_id === d || a.donor_id === null);
       pick.length = 1; mine.forEach(a => pick.add(new Option(a.name + (a.is_default && a.donor_id === d ? " (default)" : ""), a.id)));
       const def = mine.find(a => a.is_default && a.donor_id === d);
-      pick.value = keep && mine.some(a => String(a.id) === keep) ? keep : (def ? def.id : ""); };
+      pick.value = keep === "none" ? "" : keep && mine.some(a => String(a.id) === keep) ? keep : (def ? def.id : ""); };
     const apply = () => { totalBox.style.display = pick.value ? "" : "none"; const a = allocs.find(x => String(x.id) === pick.value); if (!a) return;
       const cents = Math.round((parseFloat(totalIn.value.replace(/[$,]/g, "")) || 0) * 100);
       let parts = a.lines.map(l => Math.round(cents * l.pct / 100)); const big = a.lines.reduce((m, l, i) => l.pct > a.lines[m].pct ? i : m, 0);

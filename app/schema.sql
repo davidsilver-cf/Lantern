@@ -439,3 +439,35 @@ CREATE TABLE IF NOT EXISTS campfire_invoice_payment (
 -- created as PENDING_REVIEW so staff check it in Campfire before it goes active and bills.
 ALTER TABLE pledge ADD COLUMN IF NOT EXISTS campfire_contract_error TEXT;
 INSERT INTO app_setting (key, value) VALUES ('campfire_pledge_product_id', '840507') ON CONFLICT (key) DO NOTHING;
+
+-- Where a pledge's money goes (Dave, 2026-12-22): the same choices as a gift. The fund split is
+-- kept as percents on the pledge (filled from an allocation record or one fund), so editing the
+-- record later doesn't move a pledge already made. pledge.fund_id stays the largest fund.
+-- An optional pool mix of its own applies only to a one-fund pledge.
+ALTER TABLE pledge ADD COLUMN IF NOT EXISTS allocation_id INTEGER REFERENCES fund_allocation(id) ON DELETE SET NULL;
+CREATE TABLE IF NOT EXISTS pledge_fund (
+    pledge_id  INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
+    fund_id    INTEGER NOT NULL REFERENCES fund(id),
+    pct        NUMERIC(9,4) NOT NULL CHECK (pct > 0 AND pct <= 100),
+    PRIMARY KEY (pledge_id, fund_id)
+);
+INSERT INTO pledge_fund (pledge_id, fund_id, pct)
+    SELECT p.id, p.fund_id, 100 FROM pledge p
+    WHERE NOT EXISTS (SELECT 1 FROM pledge_fund pf WHERE pf.pledge_id = p.id);
+CREATE TABLE IF NOT EXISTS pledge_pool_mix (
+    pledge_id  INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
+    pool_id    INTEGER NOT NULL REFERENCES pool(id),
+    pct        NUMERIC(9,4) NOT NULL,
+    PRIMARY KEY (pledge_id, pool_id)
+);
+
+-- Campfire carries tags only on the whole contract, not on its lines (Revenue 2.0 docs,
+-- 2026-12-22). A pledge split across funds therefore becomes one contract per fund, each
+-- tagged with its fund, restriction and Contribution activity.
+CREATE TABLE IF NOT EXISTS pledge_contract (
+    pledge_id             INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
+    fund_id               INTEGER NOT NULL REFERENCES fund(id),
+    campfire_contract_id  BIGINT NOT NULL,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (pledge_id, fund_id)
+);

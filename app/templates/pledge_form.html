@@ -7,8 +7,50 @@
 <form method="post" class="stack">
   <div class="row">
     <label>Donor<select name="donor_id" required>{% for d in donors %}<option value="{{ d.id }}" {{ 'selected' if form.donor_id == d.id }}>{{ d.name }}</option>{% endfor %}</select></label>
-    <label>Fund<select name="fund_id" required>{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if form.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></label>
   </div>
+  <fieldset class="policy">
+    <legend>Where the money goes</legend>
+    <div class="row">
+      <label>Split by <span class="hint">Each payment on the pledge is split the same way. <a href="/allocations">Manage allocations</a></span>
+        <select name="allocation_id" id="alloc-id" data-chosen="{{ form.allocation_id or '' }}"><option value="">One fund</option></select></label>
+      <label id="fund-box">Fund<select name="fund_id" id="fund-id">{% for f in funds %}<option value="{{ f.id }}" {{ 'selected' if form.fund_id == f.id }}>{{ f.number }} {{ f.name }}</option>{% endfor %}</select></label>
+    </div>
+    <table class="mix" id="alloc-lines"><tr><th>Fund</th><th class="num">Share</th></tr><tbody></tbody></table>
+  </fieldset>
+  <fieldset class="policy" id="allocation">
+    <legend>Investment allocation</legend>
+    <label class="check"><input type="checkbox" name="custom_allocation" value="1" {{ 'checked' if form.custom_allocation }} id="custom-alloc"> Give this pledge its own allocation <span class="hint">Otherwise each payment follows the fund's default pool mix. A pledge split across funds always follows each fund's default.</span></label>
+    <table class="mix"><tr><th>Pool</th><th>Type</th><th class="num">Percent</th></tr>
+    {% for p in pools %}<tr><td>{{ p.name }}</td><td class="muted">{{ "Unitized: buys shares" if p.unitized else "Adds to ownership %" }}</td><td class="num"><input name="pct_{{ p.id }}" value="{{ form.mix.get(p.id, '') if form.mix else '' }}" inputmode="decimal" class="pct" data-mix data-pool="{{ p.id }}"></td></tr>{% endfor %}
+    <tr class="total"><td colspan="2">Total</td><td class="num" id="mix-total"></td></tr></table>
+  </fieldset>
+  <script>(() => {
+    const allocs = {{ allocs|tojson }}, mixes = {{ mixes|tojson }}, funds = {{ funds|tojson }};
+    const donorSel = document.querySelector("[name=donor_id]"), pick = document.getElementById("alloc-id"),
+          fundBox = document.getElementById("fund-box"), fundSel = document.getElementById("fund-id"),
+          lines = document.querySelector("#alloc-lines tbody"), linesTable = document.getElementById("alloc-lines"),
+          custom = document.getElementById("custom-alloc"), inputs = [...document.querySelectorAll("[data-mix]")], out = document.getElementById("mix-total");
+    const fundName = id => { const f = funds.find(x => x.id === id); return f ? f.number + " " + f.name : id; };
+    const options = keep => { const d = +donorSel.value, mine = allocs.filter(a => a.donor_id === d || a.donor_id === null);
+      pick.length = 1; mine.forEach(a => pick.add(new Option(a.name + (a.is_default && a.donor_id === d ? " (default)" : ""), a.id)));
+      const def = mine.find(a => a.is_default && a.donor_id === d);
+      pick.value = keep !== null && (keep === "" || mine.some(a => String(a.id) === keep)) ? keep : (def ? def.id : ""); };
+    const sum = () => { const many = !!pick.value && (allocs.find(a => String(a.id) === pick.value) || {lines: []}).lines.length > 1;
+      if (many) { out.textContent = "Each fund's default"; out.classList.remove("bad"); return; }
+      const t = inputs.reduce((a, i) => a + (parseFloat(i.value) || 0), 0);
+      out.textContent = t ? t.toFixed(2).replace(/\.00$/, "") + "%" : "No default set"; out.classList.toggle("bad", Math.abs(t - 100) > 1e-9); };
+    const apply = () => { const a = allocs.find(x => String(x.id) === pick.value);
+      fundBox.style.display = a ? "none" : ""; linesTable.style.display = a ? "" : "none";
+      lines.innerHTML = a ? a.lines.map(l => `<tr><td>${fundName(l.fund_id)}</td><td class="num">${l.pct}%</td></tr>`).join("") : "";
+      const many = a && a.lines.length > 1, one = a ? (a.lines.length === 1 ? a.lines[0].fund_id : null) : +fundSel.value;
+      custom.disabled = many; if (many) custom.checked = false;
+      if (!custom.checked) { const m = one ? (mixes[one] || {}) : {}; inputs.forEach(i => i.value = one ? (m[i.dataset.pool] || "") : ""); }
+      inputs.forEach(i => i.readOnly = !custom.checked); sum(); };
+    donorSel.addEventListener("change", () => { options(null); apply(); });
+    pick.addEventListener("change", apply); fundSel.addEventListener("change", apply); custom.addEventListener("change", apply);
+    inputs.forEach(i => i.addEventListener("input", sum));
+    options({{ 'pick.dataset.chosen' if 'allocation_id' in form else 'null' }}); apply();
+  })();</script>
   <div class="row">
     <label>Pledge date<input type="date" name="pledge_date" value="{{ form.pledge_date }}" required></label>
     <label>Total pledged ($)<input name="total_amount" value="{{ form.total_amount or '' }}" inputmode="decimal" required></label>
@@ -29,6 +71,8 @@
 <table><tr><th>#</th><th>Due</th><th class="num">Amount</th><th class="num">Present value</th></tr>
 {% for r in preview.rows %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td><td class="num">{{ r.present_value|money }}</td></tr>{% endfor %}
 <tr><td></td><td><b>Total</b></td><td class="num"><b>{{ preview.total|money }}</b></td><td class="num"><b>{{ preview.pv|money }}</b></td></tr></table>
+{% if preview.split|length > 1 %}<h3>Split</h3><table><tr><th>Fund</th><th class="num">Share</th><th class="num">Pledged</th></tr>
+{% for x in preview.split %}<tr><td>{{ x.fund }}</td><td class="num">{{ x.pct|mixpct }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}</table>{% endif %}
 <p>Contribution revenue now: <b>{{ preview.pv|money }}</b>. Discount to unwind over the term: <b>{{ preview.discount|money }}</b>.</p>
 </div>{% endif %}
 {% endblock %}
