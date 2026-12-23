@@ -94,6 +94,9 @@ def payload(p: dict, fund: dict, amount: Decimal, entity_id: int, product_id: in
         "quantity": 1, "unit_price": float(amount), "transaction_price": float(amount),
         "service_start": start, "service_end": end,
         "billing_cadence": CADENCE[p["frequency"]], "billing_timing": "ADVANCE", "net_terms": 0,
+        # As on Dave's hand-made test contract CTR-0000001: unit price = the whole amount, which
+        # Campfire spreads over the billing periods. A pledge isn't recurring revenue, so not MRR.
+        "invoice_calculation": "FIXED_QUANTITY", "is_mrr": False,
     }
     if product_id:
         line["product"] = product_id

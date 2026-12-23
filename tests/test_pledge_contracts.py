@@ -71,6 +71,7 @@ def test_even_pledge_becomes_pending_review_contract(conn):
     line = body["lines"][0]
     assert line["product"] == 840507 and line["billing_cadence"] == "MONTHLY" and line["billing_timing"] == "ADVANCE"
     assert line["transaction_price"] == 300.0
+    assert line["invoice_calculation"] == "FIXED_QUANTITY" and line["is_mrr"] is False
     assert conn.execute("SELECT campfire_contract_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0] == 4242
     with pytest.raises(pc.ContractError, match="already has its"):
         pc.create(conn, client, pid, 66745)
