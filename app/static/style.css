@@ -74,6 +74,18 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 .cols-4 { grid-template-columns: repeat(4, 1fr); }
 .cols-2 { grid-template-columns: 1fr 1fr; }
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.stat { position: relative; }
+/* A tile that opens the list behind its number: the label's link covers the whole tile. */
+.stat a.drill { color: inherit; }
+.stat a.drill::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.stat a.drill::before { content: "›"; float: right; font-size: 18px; line-height: 14px; }
+.stat:has(a.drill):hover { border-color: var(--accent); }
+.stat:has(a.drill):hover a.drill { color: var(--accent); text-decoration: none; }
+.stat a.drill:focus-visible { outline: none; }
+.stat a.drill:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stat .note a { position: relative; z-index: 1; }
+.stat .value a { color: inherit; }
+.stat .value a:hover { color: var(--accent); }
 .stat .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
 .stat .value { font-size: 24px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .stat .note { color: var(--muted); font-size: 12px; }
@@ -149,7 +161,7 @@ details.tableview summary { cursor: pointer; color: var(--muted); font-size: 12p
 .tx .tabs label { padding: 8px 12px; cursor: pointer; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tx .tabs label:hover { color: var(--ink); }
 .tx .tabs .count { font-weight: 500; font-size: 12px; background: var(--chip); border-radius: 999px; padding: 0 7px; margin-left: 4px; }
-.tx .tabpane { display: none; }
+.tx .tabpane { display: none; scroll-margin-top: 170px; }
 #tx-all:checked ~ #pane-all, #tx-don:checked ~ #pane-don, #tx-con:checked ~ #pane-con, #tx-alc:checked ~ #pane-alc, #tx-spd:checked ~ #pane-spd { display: block; }
 #tx-all:checked ~ .tabs label[for=tx-all], #tx-don:checked ~ .tabs label[for=tx-don],
 #tx-con:checked ~ .tabs label[for=tx-con], #tx-alc:checked ~ .tabs label[for=tx-alc], #tx-spd:checked ~ .tabs label[for=tx-spd] { color: var(--ink); border-bottom-color: var(--accent); }
@@ -256,8 +268,8 @@ table.rf td:first-child { white-space: normal; min-width: 150px; }
 .tfilter label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .tfilter input[type=date] { width: auto; padding: 4px 8px; }
 .tfilter-presets { display: inline-flex; gap: 4px; }
-.tfilter-presets button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
-.tfilter-presets button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+.tfilter-presets button, .tfilter-presets a { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.tfilter-presets button[aria-pressed=true], .tfilter-presets a[aria-current] { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
 .pager { display: flex; align-items: center; gap: 12px; justify-content: flex-end; margin-top: 10px; }
 .pager:empty { display: none; }
 .pager .btn { padding: 4px 10px; font-size: 13px; }

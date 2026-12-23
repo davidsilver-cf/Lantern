@@ -4,3 +4,5 @@
   <span class="tfilter-presets"><button type="button" data-preset="3">Last 3 months</button><button type="button" data-preset="12">Last 12 months</button><button type="button" data-preset="ytd">This year</button><button type="button" data-preset="all" aria-pressed="true">All dates</button></span>
   <span class="muted" data-summary></span>
 </div>{% endmacro %}
+{# Links that filter a list on the server. options: [(label, href, is_on)] #}
+{% macro list_filter(options) %}<div class="tfilter"><span class="tfilter-presets">{% for label, href, on in options %}<a href="{{ href }}"{% if on %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</span></div>{% endmacro %}

@@ -7,18 +7,18 @@
 {% if not connected %}<div class="callout">Lantern isn't connected to Campfire yet, so nothing has been posted to the ledger. <a href="/settings">Campfire connection</a></div>{% endif %}
 {% if pools %}{% set latest = pools.latest %}{% set charts = pools.charts %}{% set prev = pools.history[1] if pools.history|length > 1 else none %}{% set invested = pools.history|sum(attribute='net_flows') %}
 <div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Ending valuation</div><div class="value hero">{{ latest.market_value|money }}</div>
+  <div class="stat"><div class="label"><a class="drill" href="/pools">Ending valuation</a></div><div class="value hero">{{ latest.market_value|money }}</div>
     <div class="note">{{ latest.pools }} pool{{ "" if latest.pools == 1 else "s" }}, valued {% if pools.from != pools.to %}{{ pools.from }} to {% endif %}{{ pools.to }}{% if prev and prev.market_value %} · {% set ch = (latest.market_value - prev.market_value) / prev.market_value %}<span class="delta {{ 'up' if ch >= 0 else 'down' }}">{{ '▲' if ch >= 0 else '▼' }} {{ ch|pct }}</span> vs prior{% endif %}</div></div>
-  <div class="stat"><div class="label">Last period return</div>{% set base = latest.opening_value + latest.net_flows %}<div class="value">{% if base > 0 %}{{ (latest.gain / base)|pct }}{% else %}—{% endif %}</div><div class="note">{{ latest.gain|signed }} net of fees · {{ pools.label }}{% if latest.pools_valued < latest.pools %} · {{ latest.pools_valued }} of {{ latest.pools }} pools valued{% endif %}</div></div>
-  <div class="stat"><div class="label">Growth over contributions</div><div class="value">{{ (latest.market_value - invested)|signed }}</div><div class="note">on {{ invested|money }} contributed, net</div></div>
-  <div class="stat"><div class="label">Funds</div><div class="value">{{ pools.funds }}</div><div class="note">holding a share of a pool</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/?rf_start={{ pools.period_start }}&amp;rf_end={{ pools.to }}#rollforward">Last period return</a></div>{% set base = latest.opening_value + latest.net_flows %}<div class="value">{% if base > 0 %}{{ (latest.gain / base)|pct }}{% else %}—{% endif %}</div><div class="note">{{ latest.gain|signed }} net of fees · {{ pools.label }}{% if latest.pools_valued < latest.pools %} · {{ latest.pools_valued }} of {{ latest.pools }} pools valued{% endif %}</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/?rf_start={{ rf.presets[-1].start }}&amp;rf_end={{ rf.presets[-1].end }}#rollforward">Growth over contributions</a></div><div class="value">{{ (latest.market_value - invested)|signed }}</div><div class="note">on {{ invested|money }} contributed, net</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="#owners">Funds</a></div><div class="value">{{ pools.funds }}</div><div class="note">holding a share of a pool</div></div>
 </div>
 {% endif %}
 <div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Gifts this year</div><div class="value">{{ stats.gifts_ytd|money }}</div><div class="note">{{ stats.gift_count_ytd }} gifts</div></div>
-  <div class="stat"><div class="label">Open pledges</div><div class="value">{{ stats.pledges_open|money }}</div><div class="note">Still to be paid</div></div>
-  <div class="stat"><div class="label">Distributions waiting</div><div class="value">{{ stats.dist_waiting }}</div><div class="note">For approval in Campfire</div></div>
-  <div class="stat"><div class="label">Funds · donors</div><div class="value">{{ stats.funds }} · {{ stats.donors }}</div><div class="note">{{ stats.unposted }} gifts not posted yet</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/gifts?from={{ year_start }}">Gifts this year</a></div><div class="value">{{ stats.gifts_ytd|money }}</div><div class="note">{{ stats.gift_count_ytd }} gifts</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/pledges?status=open">Open pledges</a></div><div class="value">{{ stats.pledges_open|money }}</div><div class="note">Still to be paid</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/distributions?status=submitted">Distributions waiting</a></div><div class="value">{{ stats.dist_waiting }}</div><div class="note">For approval in Campfire</div></div>
+  <div class="stat"><div class="label">Funds · donors</div><div class="value"><a href="/funds" aria-label="{{ stats.funds }} funds">{{ stats.funds }}</a> · <a href="/donors" aria-label="{{ stats.donors }} donors">{{ stats.donors }}</a></div><div class="note"><a href="/gifts?posted=no">{{ stats.unposted }} gifts not posted yet</a></div></div>
 </div>
 <div class="grid cols-2">
   <div class="panel"><h2>Recent gifts</h2>
@@ -35,7 +35,7 @@
 {% if pools %}
 <div class="grid cols-3-1">
   <div class="panel"><h2>Value over time</h2><p class="chart-sub">Ending valuation of all pools each period against the money contributed, net of distributions</p>{{ charts.value }}</div>
-  <div class="panel"><h2>Who owns the pools</h2><p class="chart-sub">Each fund's share of all pools at their latest valuations</p>{{ charts.mix }}
+  <div class="panel" id="owners"><h2>Who owns the pools</h2><p class="chart-sub">Each fund's share of all pools at their latest valuations</p>{{ charts.mix }}
     <div class="wide"><table class="owners" style="margin-top:12px">{% for h in charts.mix_rows %}<tr><td><span class="key box" style="background:{{ h.color }};margin-right:8px"></span>{% if h.fund_id %}<a href="/funds/{{ h.fund_id }}">{{ h.fund }}</a>{% else %}{{ h.fund }}{% endif %}</td><td class="num">{{ h.closing_balance|money }}</td><td class="num">{{ h.ownership|pct }}</td></tr>{% endfor %}</table></div></div>
 </div>
 <div class="grid cols-2">

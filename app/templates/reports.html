@@ -10,10 +10,10 @@
     <noscript><button class="btn ghost">Show</button></noscript>
   </form></div>
 <div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Total given</div><div class="value">{{ fg.total|money }}</div><div class="note">{{ s.labels[s.years[0]] }} to {{ s.labels[s.years[-1]] }}</div></div>
-  <div class="stat"><div class="label">Gifts</div><div class="value">{{ fg.count }}</div><div class="note">Average {{ (fg.total / fg.count if fg.count else 0)|money }}</div></div>
-  <div class="stat"><div class="label">Donors</div><div class="value">{{ s.donor_count }}</div><div class="note">Gave at least once</div></div>
-  <div class="stat"><div class="label">{{ s.labels[s.years[-1]] }} so far</div><div class="value">{{ fg.col_totals[s.years[-1]]|money }}</div><div class="note">{% set prior = fg.col_totals[s.years[-2]] if s.years|length > 1 else 0 %}{% if prior %}{{ s.labels[s.years[-2]] }}: {{ prior|money }}{% else %}{{ fg.col_counts[s.years[-1]] }} gifts{% endif %}</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/gifts?from={{ s.start }}&amp;to={{ s.end }}">Total given</a></div><div class="value">{{ fg.total|money }}</div><div class="note">{{ s.labels[s.years[0]] }} to {{ s.labels[s.years[-1]] }}</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/gifts?from={{ s.start }}&amp;to={{ s.end }}">Gifts</a></div><div class="value">{{ fg.count }}</div><div class="note">Average {{ (fg.total / fg.count if fg.count else 0)|money }}</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="#by-donor">Donors</a></div><div class="value">{{ s.donor_count }}</div><div class="note">Gave at least once</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/gifts?from={{ last_year[0] }}&amp;to={{ last_year[1] }}">{{ s.labels[s.years[-1]] }} so far</a></div><div class="value">{{ fg.col_totals[s.years[-1]]|money }}</div><div class="note">{% set prior = fg.col_totals[s.years[-2]] if s.years|length > 1 else 0 %}{% if prior %}{{ s.labels[s.years[-2]] }}: {{ prior|money }}{% else %}{{ fg.col_counts[s.years[-1]] }} gifts{% endif %}</div></div>
 </div>
 <div class="panel"><h2>Gifts by fund and year</h2><div class="chart-sub">Each column is a year's gifts, split by fund. The table below has the same numbers.</div>{{ chart }}</div>
 <div class="panel"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">By fund</h2><a href="/reports/giving.csv?basis={{ s.basis }}&years={{ s.span }}&by=fund">Download CSV</a></div>
@@ -21,7 +21,7 @@
 {% for r in fg.rows %}<tr><td><a href="/funds/{{ r.key }}">{{ r.name }}</a></td>{% for y in s.years %}<td class="num">{{ r.by_year[y]|money if r.by_year[y] else "" }}</td>{% endfor %}<td class="num"><b>{{ r.total|money }}</b></td><td class="num">{{ r.count }}</td></tr>{% endfor %}
 <tr class="total"><td><b>Total</b></td>{% for y in s.years %}<td class="num"><b>{{ fg.col_totals[y]|money }}</b></td>{% endfor %}<td class="num"><b>{{ fg.total|money }}</b></td><td class="num"><b>{{ fg.count }}</b></td></tr></table></div>
 {% else %}<p class="muted">No gifts in these years.</p>{% endif %}</div>
-<div class="panel"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">By donor</h2><a href="/reports/giving.csv?basis={{ s.basis }}&years={{ s.span }}&by=donor">Download CSV</a></div>
+<div class="panel" id="by-donor"><div class="head" style="margin-bottom:8px"><h2 style="margin:0">By donor</h2><a href="/reports/giving.csv?basis={{ s.basis }}&years={{ s.span }}&by=donor">Download CSV</a></div>
 {% if dg.rows %}<div class="wide"><table><tr><th>Donor</th>{% for y in s.years %}<th class="num">{{ s.labels[y] }}</th>{% endfor %}<th class="num">Total</th><th class="num">Gifts</th></tr>
 {% for r in dg.rows %}<tr><td><a href="/donors/{{ r.key }}">{{ r.name }}</a></td>{% for y in s.years %}<td class="num">{{ r.by_year[y]|money if r.by_year[y] else "" }}</td>{% endfor %}<td class="num"><b>{{ r.total|money }}</b></td><td class="num">{{ r.count }}</td></tr>{% endfor %}
 <tr class="total"><td><b>Total</b></td>{% for y in s.years %}<td class="num"><b>{{ dg.col_totals[y]|money }}</b></td>{% endfor %}<td class="num"><b>{{ dg.total|money }}</b></td><td class="num"><b>{{ dg.count }}</b></td></tr></table></div>

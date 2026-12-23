@@ -1,12 +1,14 @@
-{% extends "base.html" %}{% from "_posted.html" import posted %}
+{% extends "base.html" %}{% from "_datefilter.html" import date_filter, list_filter %}{% from "_posted.html" import posted %}
 {% block title %}Gifts{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Gifts</h1><div class="sub">Checks, wires and stock entered by staff</div></div><a class="btn" href="/gifts/new">Record a gift</a></div>
-<div class="panel">
-{% if gifts %}<table><tr><th>Date</th><th>Donor</th><th>Fund</th><th>Method</th><th>Receipt</th><th class="num">Amount</th><th>Campfire</th></tr>
-{% for g in gifts %}<tr><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td><td>{{ g.fund }}</td>
+<div class="panel" data-filterable data-url-dates>
+{% if unposted %}{{ list_filter([("All gifts", "/gifts", false), ("Not posted yet", "/gifts?posted=no", true)]) }}{% endif %}
+{% if gifts %}{{ date_filter() }}<table data-paged><tr><th>Date</th><th>Donor</th><th>Fund</th><th>Method</th><th>Receipt</th><th class="num">Amount</th><th>Campfire</th></tr>
+{% for g in gifts %}<tr data-date="{{ g.gift_date }}"><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td><td><a href="/funds/{{ g.fund_id }}">{{ g.fund }}</a></td>
 <td>{{ METHODS[g.method] }}{% if g.method == 'stock' %}<div class="muted">{{ g.stock_shares|round(2) }} {{ g.stock_symbol }}</div>{% endif %}{% if g.pledge_id %}<div class="muted">Pledge payment</div>{% endif %}</td>
-<td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
-{% else %}<p class="muted">No gifts yet.</p>{% endif %}
+<td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}
+<tr class="total"><td colspan="5">Total (<span data-count>{{ gifts|length }}</span>)</td><td class="num">{{ gifts|sum(attribute='amount')|money }}</td><td></td></tr></table>
+{% else %}<p class="muted">{{ "Every gift is posted." if unposted else "No gifts yet." }}</p>{% endif %}
 </div>
 {% endblock %}

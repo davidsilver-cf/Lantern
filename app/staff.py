@@ -254,7 +254,7 @@ def dashboard(request: Request):
         pools = all_pools(conn)
         rf = rollforward_ctx(request, conn, "all", None, "/") if pools else None
     return render(request, "dashboard.html", nav="home", stats=stats, recent=recent,
-                  by_fund=by_fund, connected=connected, pools=pools, rf=rf)
+                  by_fund=by_fund, connected=connected, pools=pools, rf=rf, year_start=year_start)
 
 
 def all_pools(conn) -> dict | None:
@@ -277,7 +277,7 @@ def all_pools(conn) -> dict | None:
     dates = [v["period_end"] for v in latest]
     return {"history": history, "latest": history[0], "funds": len(holdings),
             "label": period_label(history[0]["period_end"], history[0]["frequency"]),
-            "from": min(dates), "to": max(dates),
+            "from": min(dates), "to": max(dates), "period_start": overview.bucket_start(history[0]),
             "charts": pool_charts({"name": "All pools", "unitized": False}, history, holdings)}
 
 
@@ -850,14 +850,17 @@ def gift_form_lists(conn) -> dict:
 
 
 @staff.get("/gifts", response_class=HTMLResponse)
-def gifts(request: Request):
+def gifts(request: Request, posted: str = ""):
+    """Every gift, or with ?posted=no the ones not in Campfire yet. ?from= and ?to= are read by static/tables.js."""
+    unposted = posted == "no"
     with db(request) as conn:
         items = rows(conn, """
             SELECT g.*, d.name AS donor, f.number || ' ' || f.name AS fund
             FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+            WHERE NOT %s OR g.campfire_je_id IS NULL
             ORDER BY g.gift_date DESC, g.id DESC
-        """)
-    return render(request, "gifts.html", nav="gifts", gifts=items)
+        """, (unposted,))
+    return render(request, "gifts.html", nav="gifts", gifts=items, unposted=unposted)
 
 
 @staff.get("/gifts/new", response_class=HTMLResponse)
@@ -1073,7 +1076,9 @@ def pledge_form_lists(conn) -> dict:
 
 
 @staff.get("/pledges", response_class=HTMLResponse)
-def pledges(request: Request):
+def pledges(request: Request, status: str = ""):
+    """Every pledge, or with ?status=open the active ones that aren't paid in full."""
+    open_only = status == "open"
     with db(request) as conn:
         items = rows(conn, """
             SELECT p.*, d.name AS donor,
@@ -1084,7 +1089,11 @@ def pledges(request: Request):
             FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
             ORDER BY p.pledge_date DESC, p.id DESC
         """)
-    return render(request, "pledges.html", nav="pledges", pledges=items)
+    for p in items:
+        p["due"] = p["total_amount"] - p["paid"] if p["status"] == "active" else Decimal(0)
+    if open_only:
+        items = [p for p in items if p["due"]]
+    return render(request, "pledges.html", nav="pledges", pledges=items, open_only=open_only)
 
 
 @staff.get("/pledges/new", response_class=HTMLResponse)
@@ -1373,7 +1382,8 @@ def allocation_delete(request: Request, allocation_id: int):
 # ---------- distributions ----------
 
 @staff.get("/distributions", response_class=HTMLResponse)
-def distributions(request: Request):
+def distributions(request: Request, status: str = ""):
+    status = status if status in DIST_STATUS else ""
     with db(request) as conn:
         items = rows(conn, """
             SELECT x.*, f.number || ' ' || f.name AS fund,
@@ -1382,9 +1392,10 @@ def distributions(request: Request):
                    (SELECT count(*) FROM distribution y WHERE y.request_id = x.request_id) AS parts,
                    a.name AS allocation
             FROM distribution x JOIN fund f ON f.id = x.fund_id LEFT JOIN fund_allocation a ON a.id = x.allocation_id
+            WHERE %s = '' OR x.status = %s
             ORDER BY x.created_at DESC, x.id
-        """)
-    return render(request, "distributions.html", nav="distributions", items=items)
+        """, (status, status))
+    return render(request, "distributions.html", nav="distributions", items=items, status=status)
 
 
 def distribution_form_lists(conn) -> dict:
@@ -2534,7 +2545,8 @@ def reports_page(request: Request, basis: str = "calendar", years: int = 5):
                                     [sum((r["by_year"][y] for r in rest), Decimal(0)) for y in summary["years"]]))
     chart = charts.stacked_columns([summary["labels"][y] for y in summary["years"]], series,
                                    "Gifts by fund", total_name="Total given")
-    return render(request, "reports.html", nav="reports", s=summary, chart=chart,
+    last_year = reports.year_bounds(summary["years"][-1], basis, summary["fy_end"])
+    return render(request, "reports.html", nav="reports", s=summary, chart=chart, last_year=last_year,
                   stmt_years=stmt_years, BASES=reports.BASES)
 
 
