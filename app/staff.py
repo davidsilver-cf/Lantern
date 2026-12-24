@@ -476,7 +476,7 @@ def fund_detail(request: Request, fund_id: int):
             charts.Series("Gifts", s[0], [p["contributions"] for p in periods]),
             charts.Series("Investment return", s[1], [p["gain"] for p in periods]),
             charts.Series("Distributions", s[2], [-p["distributions"] for p in periods]),
-        ], "What changed the fund's value each period", total_name="Change in value", w=1280, h=260) if periods else None,
+        ], "What changed the fund's value each period", total_name="Change in value", filterable=True, w=1280, h=260) if periods else None,
         "donors": charts.segmented_bar([(d["donor"], d["amount"]) for d in donors], "Gifts by donor", legend=False),
     }
     stats = {
@@ -1668,7 +1668,7 @@ def pool_charts(pool: dict, history: list[dict], holdings: list[dict]) -> dict:
             charts.Series("Realized G/L", s[2], [v["realized_gl"] for v in hist]),
             charts.Series("Unrealized G/L", s[3], [v["unrealized_gl"] for v in hist]),
             charts.Series("Fees", s[4], [-(v["management_fee"] + v["other_fees"]) for v in hist]),
-        ], "What changed the pool's value each period", total_name="Change in value"),
+        ], "What changed the pool's value each period", total_name="Change in value", filterable=True),
         # The table under the bar names each fund beside its color, so the bar needs no separate legend.
         "mix": charts.segmented_bar(mix, "Fund ownership", legend=False),
         "mix_rows": mix_rows,

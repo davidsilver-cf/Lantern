@@ -176,16 +176,44 @@ def line_chart(labels: list[str], series: list[Series], label: str, area_first: 
 
 
 def stacked_columns(labels: list[str], series: list[Series], label: str, w: int = 640, h: int = 240,
-                    total_name: str = "Net change") -> Markup:
-    """Columns stacked up from zero for positive parts and down for negative parts."""
+                    total_name: str = "Net change", filterable: bool = False) -> Markup:
+    """Columns stacked up from zero for positive parts and down for negative parts.
+
+    With filterable, the legend names are buttons: the first click shows only that series, the second
+    hides it, the third shows everything again. Each view is drawn here, with its own scale, and waits
+    in a <template> that static/charts.js swaps in.
+    """
     if not labels:
         return Markup('<p class="muted">Not enough data yet.</p>')
+    svg = _stack_svg(labels, series, series, w, h, total_name)
+    if not filterable or len(series) < 2:
+        return _frame(svg, w, h, label, _legend([(s.name, s.color, "box") for s in series]))
+    buttons, views = [], []
+    for k, s in enumerate(series):
+        buttons.append(f'<button type="button" class="item" data-series="{k}" data-name="{escape(s.name)}">'
+                       f'<span class="key box" style="background:{s.color}"></span>'
+                       f'<span class="name">{escape(s.name)}</span></button>')
+        others = [o for o in series if o is not s]
+        for mode, shown in (("only", [s]), ("hide", others)):
+            views.append(f'<template data-view="{mode}-{k}"><svg>'
+                         f'{_stack_svg(labels, series, shown, w, h, total_name)}</svg></template>')
+    legend = (f'<div class="legend filter" role="group" aria-label="Filter the chart by color">{"".join(buttons)}</div>'
+              f'<div class="filter-note"><span role="status">{FILTER_HINT}</span>'
+              '<button type="button" class="reset" hidden>Show all</button></div>')
+    return _frame(svg, w, h, label, legend + "".join(views))
+
+
+FILTER_HINT = "Click a color to show only that one."
+
+
+def _stack_svg(labels: list[str], series: list[Series], shown: list[Series], w: int, h: int, total_name: str) -> str:
+    """The marks of a stacked column chart, drawing only the shown series; the tooltip keeps the full total."""
     left, right, top, bottom = 56, 12, 14, 26
     pw, ph = w - left - right, h - top - bottom
     n = len(labels)
-    pos = [sum(max(_f(s.values[i]) or 0, 0) for s in series) for i in range(n)]
-    neg = [sum(min(_f(s.values[i]) or 0, 0) for s in series) for i in range(n)]
-    ticks = nice_ticks(min(0.0, min(neg)), max(1.0, max(pos)))
+    pos = [sum(max(_f(s.values[i]) or 0, 0) for s in shown) for i in range(n)]
+    neg = [sum(min(_f(s.values[i]) or 0, 0) for s in shown) for i in range(n)]
+    ticks = nice_ticks(min(0.0, min(neg)), max(0.0, max(pos)))
     lo, hi = ticks[0], ticks[-1]
 
     def y(v):
@@ -204,7 +232,7 @@ def stacked_columns(labels: list[str], series: list[Series], label: str, w: int 
             parts.append(f'<text x="{cx:.1f}" y="{h - 6}" text-anchor="middle" class="tick">{escape(lab)}</text>')
         up, down = 0.0, 0.0
         segs = []
-        for s in series:
+        for s in shown:
             v = _f(s.values[i]) or 0
             if v == 0:
                 continue
@@ -214,10 +242,10 @@ def stacked_columns(labels: list[str], series: list[Series], label: str, w: int 
             else:
                 y0, y1 = y(down + v), y(down)
                 down += v
-            segs.append((v > 0, min(y0, y1), abs(y1 - y0), s.color))
+            segs.append((v > 0, min(y0, y1), abs(y1 - y0), s))
         for direction in (True, False):
             group = [g for g in segs if g[0] == direction]
-            for j, (_, sy, sh, color) in enumerate(group):
+            for j, (_, sy, sh, s) in enumerate(group):
                 # 2px surface gap between touching segments; round only the outer data end.
                 gap = 2 if j < len(group) - 1 else 0
                 # The next segment sits further from zero, so leave the gap on the outer side.
@@ -226,14 +254,17 @@ def stacked_columns(labels: list[str], series: list[Series], label: str, w: int 
                 else:
                     sh = max(sh - gap, 0.5)
                 outer = j == len(group) - 1
-                parts.append(_bar(cx - bw / 2, sy, bw, sh, color, outer, up=direction))
+                bar = _bar(cx - bw / 2, sy, bw, sh, s.color, outer, up=direction)
+                parts.append(f'<g data-series="{series.index(s)}">{bar}</g>')
         total = sum(_f(s.values[i]) or 0 for s in series)
-        rows = [[s.name, full_money(s.values[i] or 0, signed=True), s.color] for s in series]
-        rows.append([total_name, full_money(total, signed=True), ""])
+        rows = [[s.name, full_money(s.values[i] or 0, signed=True), s.color] for s in shown]
+        partial = len(shown) < len(series)
+        if partial and len(shown) > 1:
+            rows.append(["Total shown", full_money(sum(_f(s.values[i]) or 0 for s in shown), signed=True), ""])
+        rows.append([f"{total_name}, all colors" if partial else total_name, full_money(total, signed=True), ""])
         parts.append(f'<rect class="hit bar" data-tip="{_tip(lab, rows)}" x="{left + band * i:.1f}" y="{top}" '
                      f'width="{band:.1f}" height="{ph}" fill="transparent" tabindex="0"/>')
-    legend = _legend([(s.name, s.color, "box") for s in series])
-    return _frame("".join(parts), w, h, label, legend)
+    return "".join(parts)
 
 
 def bar_columns(labels: list[str], values: list, label: str, color: str = SERIES[0], pct: bool = False,
