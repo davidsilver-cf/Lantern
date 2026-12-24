@@ -15,6 +15,12 @@ ZERO = Decimal(0)
 FLOWS = ["net_flows", "income", "realized_gl", "unrealized_gl", "management_fee", "other_fees", "gain"]
 
 
+def bucket_start(period: dict) -> date:
+    """First day of the calendar month or quarter a combined period covers."""
+    d = period["period_end"]
+    return date(d.year, (d.month - 1) // 3 * 3 + 1 if period["frequency"] == "quarterly" else d.month, 1)
+
+
 def combine(valuations: list[dict]) -> list[dict]:
     """Combined periods, newest first, shaped like pool_valuation rows so the pool charts can draw them.
 

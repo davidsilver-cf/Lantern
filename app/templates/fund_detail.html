@@ -5,11 +5,11 @@
 <div class="head"><div><h1>{{ fund.number }} {{ fund.name }}</h1><div class="sub">{{ RESTRICTIONS[fund.restriction] }}{% if mix %} · {% for m in mix %}{{ m.pool }} {{ m.pct|mixpct }}{{ ", " if not loop.last }}{% endfor %}{% endif %}</div></div>
   <div class="actions"><a class="btn ghost" href="/funds/{{ fund.id }}/edit">Edit fund</a><a class="btn" href="/gifts/new">Record a gift</a></div></div>
 <div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Value in pools</div><div class="value hero">{% if value %}{{ value.closing_balance|money }}{% else %}—{% endif %}</div><div class="note">{% if value %}{{ value.pools }} pool{{ "" if value.pools == 1 else "s" }}, latest at {{ value.period_end }}{% else %}Not valued yet{% endif %}</div></div>
-  <div class="stat"><div class="label">Lifetime gifts</div><div class="value">{{ stats.total_gifts|money }}</div><div class="note">{{ gifts|length }} gift{{ "" if gifts|length == 1 else "s" }} from {{ donors|length }} donor{{ "" if donors|length == 1 else "s" }}</div></div>
-  <div class="stat"><div class="label">Investment return</div><div class="value">{{ stats.growth|signed }}</div><div class="note">income and gains net of fees, all periods</div></div>
-{% if fund.is_operating %}  <div class="stat"><div class="label">Spending</div><div class="value">By budget</div><div class="note">No spending policy{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %}</div></div>
-{% else %}  <div class="stat"><div class="label">Spendable at policy</div><div class="value">{% if stats.spend is not none %}{{ stats.spend|money }}{% else %}—{% endif %}</div><div class="note">FY ending {{ spend.fy_end }}{% if spend.underwater %} · <span class="badge warn">Underwater</span>{% endif %}{% if stats.pledged %} · {{ stats.pledged|money }} pledged{% endif %} · <a href="#pane-spd" onclick="document.getElementById('tx-spd').checked = true">How it's worked out</a></div></div>{% endif %}
+  <div class="stat"><div class="label"><a class="drill" href="#positions">Value in pools</a></div><div class="value hero">{% if value %}{{ value.closing_balance|money }}{% else %}—{% endif %}</div><div class="note">{% if value %}{{ value.pools }} pool{{ "" if value.pools == 1 else "s" }}, latest at {{ value.period_end }}{% else %}Not valued yet{% endif %}</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="#pane-don">Lifetime gifts</a></div><div class="value">{{ stats.total_gifts|money }}</div><div class="note">{{ gifts|length }} gift{{ "" if gifts|length == 1 else "s" }} from {{ donors|length }} donor{{ "" if donors|length == 1 else "s" }}</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="#pane-alc">Investment return</a></div><div class="value">{{ stats.growth|signed }}</div><div class="note">income and gains net of fees, all periods</div></div>
+{% if fund.is_operating %}  <div class="stat"><div class="label"><a class="drill" href="#distributions">Spending</a></div><div class="value">By budget</div><div class="note">No spending policy{% if stats.pledged %} · <a href="#open-pledges">{{ stats.pledged|money }} pledged</a>{% endif %}</div></div>
+{% else %}  <div class="stat"><div class="label"><a class="drill" href="#pane-spd">Spendable at policy</a></div><div class="value">{% if stats.spend is not none %}{{ stats.spend|money }}{% else %}—{% endif %}</div><div class="note">FY ending {{ spend.fy_end }}{% if spend.underwater %} · <span class="badge warn">Underwater</span>{% endif %}{% if stats.pledged %} · <a href="#open-pledges">{{ stats.pledged|money }} pledged</a>{% endif %} · <a href="#pane-spd">How it's worked out</a></div></div>{% endif %}
 </div>
 {% if charts.value %}<div class="grid cols-3-1">
   <div class="panel"><h2>Value over time</h2><p class="chart-sub">The fund's value across its pools each period against the gifts it has received</p>{{ charts.value }}</div>
@@ -43,12 +43,12 @@
   <dt>Campfire tag</dt><dd>{% if fund.campfire_tag_id %}Endowment Fund tag {{ fund.campfire_tag_id }}{% else %}<span class="badge">Not linked</span>{% endif %}</dd>
   <dt>Restriction tag</dt><dd>{% if fund.restriction_tag_name %}{{ fund.restriction_tag_name }} <span class="muted">({{ fund.restriction_tag_id }})</span>{% else %}<span class="badge">None</span>{% endif %}</dd>
 </dl></div>
-<div class="panel"><h2>Open pledges</h2>
+<div class="panel" id="open-pledges"><h2>Open pledges</h2>
 {% if pledges %}<table><tr><th>Donor</th><th>Pledged</th><th class="num">Amount</th></tr>
 {% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.donor }}</a></td><td>{{ p.pledge_date }}</td><td class="num">{{ p.total_amount|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No open pledges.</p>{% endif %}</div>
 </div>
-<div class="panel"><h2>Distribution requests</h2>
+<div class="panel" id="distributions"><h2>Distribution requests</h2>
 {% if dists %}<table><tr><th>Requested</th><th>Purpose</th><th>Status</th><th class="num">Amount</th></tr>
 {% for d in dists %}<tr><td>{{ d.created_at.date() }}</td><td>{{ d.purpose }}</td><td>{{ DIST_STATUS[d.status] }}</td><td class="num">{{ d.amount|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No distributions from this fund yet.</p>{% endif %}</div>

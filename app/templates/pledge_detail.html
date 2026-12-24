@@ -6,13 +6,13 @@
 {% if cf_error %}<p class="error" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
 {% if cf_note %}<p class="muted" style="margin:0 0 14px">{{ cf_note }}</p>{% endif %}
 <div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label">Pledged</div><div class="value">{{ pledge.total_amount|money }}</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="#schedule">Pledged</a></div><div class="value">{{ pledge.total_amount|money }}</div></div>
   <div class="stat"><div class="label">Present value</div><div class="value">{{ pledge.present_value|money }}</div><div class="note">at {{ pledge.discount_rate|pct }}</div></div>
-  <div class="stat"><div class="label">Paid</div><div class="value">{{ paid|money }}</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="#payments">Paid</a></div><div class="value">{{ paid|money }}</div></div>
   <div class="stat"><div class="label">Still due</div><div class="value">{{ (pledge.total_amount - paid)|money }}</div></div>
 </div>
 <div class="grid cols-2">
-<div class="panel"><h2>Billing schedule</h2>
+<div class="panel" id="schedule"><h2>Billing schedule</h2>
 <p class="muted">Lantern's schedule, used for present value.</p>
 <table><tr><th>#</th><th>Due</th><th class="num">Amount</th></tr>
 {% for r in schedule %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}</table></div>
@@ -22,7 +22,7 @@
 {% for x in split %}<tr><td>{{ x.fund }}</td><td class="num">{{ x.pct|mixpct }}</td><td class="num">{{ (pledge.total_amount * x.pct / 100)|money }}</td></tr>{% endfor %}</table>
 {% if own_mix %}<p class="muted" style="margin-top:10px">Pools: {% for m in own_mix %}{{ m.pool }} {{ m.pct|mixpct }}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
 </div>
-<div class="panel"><h2>Payments</h2>
+<div class="panel" id="payments"><h2>Payments</h2>
 {% if payments %}<table><tr><th>Date</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
 {% for g in payments %}<tr><td>{{ g.gift_date }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No payments yet.</p>{% endif %}</div></div>

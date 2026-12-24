@@ -92,6 +92,7 @@
         const count = label.querySelector(".count");
         if (t && count) count.textContent = t.shown.length;
       });
+      tables.forEach(t => t.table.querySelectorAll("[data-count]").forEach(c => { c.textContent = t.shown.length; }));
       const total = tables.reduce((n, t) => n + t.rows.length, 0);
       summary.textContent = lo || hi ? `Showing ${lo || "the start"} to ${hi || "today"}` : "";
       bar.querySelectorAll("[data-preset]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.preset === active)));
@@ -108,6 +109,12 @@
       apply();
     }));
     [from, to].forEach(i => i.addEventListener("change", () => { active = ""; apply(); }));
+    // A tile can link to a list with its dates set, e.g. /gifts?from=2026-01-01.
+    if (box.hasAttribute("data-url-dates")) {
+      const q = new URLSearchParams(location.search);
+      from.value = q.get("from") || ""; to.value = q.get("to") || "";
+      if (from.value || to.value) active = from.value === `${new Date().getFullYear()}-01-01` && !to.value ? "ytd" : "";
+    }
     apply();
   }
 
