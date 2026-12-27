@@ -9,19 +9,21 @@ line_tags() for each fund line.
 from __future__ import annotations
 
 
-def line_tags(conn, fund_id: int, pool_id: int | None = None, with_pool: bool = True) -> list[int]:
+def line_tags(conn, fund_id: int, pool_id: int | None = None, with_pool: bool = True,
+              restriction: str | None = None) -> list[int]:
     """Campfire tag ids for a line posted for this fund in this pool (default: the
     fund's main pool), leaving out any not linked. with_pool=False leaves the pool
-    tag off, for money that isn't in a pool yet."""
+    tag off, for money that isn't in a pool yet. restriction tags the line with that
+    net asset class instead of the fund's own."""
     row = conn.execute(
         """
         SELECT f.campfire_tag_id, p.campfire_tag_id, rt.campfire_tag_id
         FROM fund f
         LEFT JOIN pool p ON p.id = coalesce(%s, f.pool_id)
-        LEFT JOIN restriction_tag rt ON rt.restriction = f.restriction
+        LEFT JOIN restriction_tag rt ON rt.restriction = coalesce(%s, f.restriction)
         WHERE f.id = %s
         """,
-        (pool_id, fund_id),
+        (pool_id, restriction, fund_id),
     ).fetchone()
     if row is None:
         raise ValueError(f"No fund {fund_id}")

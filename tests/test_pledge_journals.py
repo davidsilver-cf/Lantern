@@ -143,3 +143,42 @@ def test_monthly_unwind_adds_up_to_the_whole_discount(conn):
     assert total == D("100000.00") - pv  # all of it, to the cent, once
     rows = conn.execute("SELECT pledge_id FROM pledge_unwind_line").fetchall()
     assert {r[0] for r in rows} == {pid}
+
+
+def _fund(conn, number):
+    return conn.execute("SELECT id FROM fund WHERE number = %s", (number,)).fetchone()[0]
+
+
+def _restriction_tags(lines):
+    return {t for l in lines for t in l.tags} & {1492601, 1492602, 1492603}
+
+
+@needs_db
+def test_unrestricted_fund_pledge_is_time_restricted_until_released(conn):
+    pid, pv = make_pledge(conn)
+    operating, scholarship = _fund(conn, "106"), _fund(conn, "101")
+    pledge_split.save(conn, pid, [(operating, D("50")), (scholarship, D("50"))], None)
+    e = pj.build_entry(conn, pid)
+    assert _restriction_tags([l for l in e.lines if l.fund_id == operating]) == {1492602}  # temporary, not without
+    assert _restriction_tags([l for l in e.lines if l.fund_id == scholarship]) == {1492603}  # its own: perpetual
+    pj.post(conn, FakeClient(), pid, ACCOUNTS, 66745)
+    u, _, _ = pj.build_unwind(conn, date(2026, 6, 30))
+    assert _restriction_tags([l for l in u.lines if l.fund_id == operating]) == {1492602}
+
+    donor = conn.execute("SELECT donor_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0]
+    gifts = [conn.execute("INSERT INTO gift (donor_id, fund_id, pledge_id, gift_date, amount, method) "
+                          "VALUES (%s,%s,%s,%s,%s,'check') RETURNING id", (donor, f, pid, date(2026, 1, 20), a)).fetchone()[0]
+             for f, a in ((operating, "10000.00"), (scholarship, "10000.00"))]
+    accounts = ACCOUNTS + [{"id": 950, "number": "49000"}]
+    r, _, parts = pj.build_release(conn, date(2026, 1, 31))
+    assert [x["gift_id"] for x in parts] == gifts[:1]  # the restricted fund's payment isn't released
+    dr, cr = r.lines
+    assert (dr.role, dr.debit, cr.credit) == ("releases", D("10000.00"), D("10000.00"))
+    assert _restriction_tags([dr]) == {1492602} and _restriction_tags([cr]) == {1492601}
+    client = FakeClient()
+    assert pj.post_release(conn, client, date(2026, 1, 31), accounts, 66745, today=date(2026, 12, 27)).status == "posted"
+    assert client.posts[0][1]["ref_number"] == "LPR202601"
+    with pytest.raises(pj.NotPostable, match="already released"):
+        pj.post_release(conn, client, date(2026, 1, 31), accounts, 66745, today=date(2026, 12, 27))
+    with pytest.raises(pj.NotPostable, match="waiting to be released"):
+        pj.post_release(conn, client, date(2026, 2, 28), accounts, 66745, today=date(2026, 12, 27))

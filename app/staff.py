@@ -1243,9 +1243,13 @@ def pledge_unwind_page(request: Request, through: str | None = None, cf_error: s
         entry, _, parts = pledge_journals.build_unwind(conn, when)
         why = pledge_journals.unwind_blocker(conn, when, today)
         past = pledge_journals.history(conn)
+        release, _, released = pledge_journals.build_release(conn, when)
+        release_why = pledge_journals.release_blocker(conn, when, today)
+        release_past = pledge_journals.release_history(conn)
         tenant, _ = connected_tenant_entity(conn)
     return render(request, "pledge_unwind.html", nav="pledges", through=when, entry=entry, parts=parts, blocked=why,
-                  history=past, connected=tenant is not None, cf_error=cf_error, cf_note=cf_note)
+                  history=past, release=release, released=released, release_blocked=release_why,
+                  release_history=release_past, connected=tenant is not None, cf_error=cf_error, cf_note=cf_note)
 
 
 @staff.post("/pledges/unwind")
@@ -1267,6 +1271,28 @@ def pledge_unwind_post(request: Request, through: str = Form(...)):
     if e.status == "failed":
         return RedirectResponse(f"{back}&cf_error={quote(e.error)}", status_code=303)
     return RedirectResponse(f"{back}&cf_note={quote('Posted the discount unwind to Campfire.')}", status_code=303)
+
+
+@staff.post("/pledges/release")
+def pledge_release_post(request: Request, through: str = Form(...)):
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    when = pledge_journals.month_end(date.fromisoformat(through))
+    back = f"/pledges/unwind?through={when.isoformat()}"
+    with db(request) as conn:
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return RedirectResponse(f"{back}&cf_error={quote('Connect a Campfire workspace first.')}", status_code=303)
+        client = campfire_client(tenant)
+        try:
+            e = pledge_journals.post_release(conn, client, when, coa.fetch_all(client), entity, date.today())
+        except (journals.JournalError, coa.CoaError, oauth.OAuthError) as exc:
+            return RedirectResponse(f"{back}&cf_error={quote(str(exc))}", status_code=303)
+    if e.status == "failed":
+        return RedirectResponse(f"{back}&cf_error={quote(e.error)}", status_code=303)
+    return RedirectResponse(f"{back}&cf_note={quote('Posted the release from restriction to Campfire.')}#release",
+                            status_code=303)
 
 
 @staff.get("/pledges/{pledge_id}", response_class=HTMLResponse)
@@ -1291,6 +1317,12 @@ def pledge_detail(request: Request, pledge_id: int):
         split = pledge_split.funds(conn, pledge_id)
         journal = pledge_journals.build_entry(conn, pledge_id)
         journal_blocked = pledge_journals.blocker(pledge_journals.load(conn, pledge_id))
+        line_class = {}
+        for f in split:
+            r = one(conn, """SELECT rt.tag_name, f.restriction FROM fund f
+                             LEFT JOIN restriction_tag rt ON rt.restriction = coalesce(%s, f.restriction)
+                             WHERE f.id = %s""", (pledge_journals.pledge_restriction(conn, f["fund_id"]), f["fund_id"]))
+            line_class[f["fund_id"]] = (r["tag_name"] or "") + (" until paid" if r["restriction"] == "board" else "")
         tenant_id, _ = connected_tenant_entity(conn)
         unwound = rows(conn, "SELECT coalesce(sum(amount), 0) AS s FROM pledge_unwind_line WHERE pledge_id = %s",
                        (pledge_id,))[0]["s"]
@@ -1299,7 +1331,8 @@ def pledge_detail(request: Request, pledge_id: int):
         alloc_name = one(conn, "SELECT name FROM fund_allocation WHERE id = %s", (pledge["allocation_id"],))["name"] \
             if pledge["allocation_id"] else None
     paid = sum((g["amount"] for g in payments), Decimal(0))
-    return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, schedule=sched,
+    return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, schedule=sched, line_class=line_class,
+                  time_restricted=any(v.endswith("until paid") for v in line_class.values()),
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
                   contract_blocker=contract_blocker, split=split, alloc_name=alloc_name,
                   journal=journal, journal_blocked=journal_blocked, connected=tenant_id is not None, unwound=unwound,

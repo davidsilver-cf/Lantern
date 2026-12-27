@@ -18,6 +18,14 @@ never posts the payments.
 
 Every line carries the donor's Campfire customer, the fund, restriction and Contribution
 activity tags. No pool tag: the money isn't in a pool until it is paid and invested.
+
+Time restriction (Dave, 2026-12-27): a pledge to a fund without donor restrictions can't be
+spent until it is paid, so its revenue, discount and unwind are tagged "With Donor
+Restrictions - Temporary". A pledge to a restricted fund keeps the fund's own tag. As each
+payment is recorded, a monthly release entry moves it to "Without Donor Restrictions":
+
+    payment         Dr Released from restriction  (tag: temporary)   per fund
+                    Cr Released from restriction  (tag: without)
 """
 
 from __future__ import annotations
@@ -87,6 +95,20 @@ def blocker(p: dict) -> str | None:
     return None
 
 
+UNRESTRICTED = "board"  # the fund restriction tagged "Without Donor Restrictions"
+
+
+def pledge_restriction(conn, fund_id: int) -> str | None:
+    """The net asset class a pledge's revenue goes in for this fund: time-restricted for a fund
+    without donor restrictions, otherwise None (the fund's own)."""
+    row = conn.execute("SELECT restriction FROM fund WHERE id = %s", (fund_id,)).fetchone()
+    return "temporary" if row and row[0] == UNRESTRICTED else None
+
+
+def pledge_tags(conn, fund_id: int, extra: list[int]) -> list[int]:
+    return line_tags(conn, fund_id, with_pool=False, restriction=pledge_restriction(conn, fund_id)) + extra
+
+
 def _act(conn) -> tuple[str, int | None]:
     act = _rows(conn, "SELECT * FROM activity_tag WHERE process = %s", (PROCESS,))
     return (act[0]["name"], act[0]["campfire_tag_id"]) if act else ("Contribution", None)
@@ -113,7 +135,7 @@ def build_entry(conn, pledge_id: int) -> Entry:
     def add(f, role, debit, credit):
         a = roles[role]
         e.lines.append(Line(f["fund_id"], f["fund"], role, a["number"] or "", a["name"] or "", debit, credit,
-                            line_tags(conn, f["fund_id"], with_pool=False) + tags_extra))
+                            pledge_tags(conn, f["fund_id"], tags_extra)))
 
     for f in p["funds"]:
         d = discs.get(f["fund_id"], Decimal(0))
@@ -200,7 +222,7 @@ def build_unwind(conn, through: date) -> tuple[Entry, list[int], list[dict]]:
                       "amount": amount})
         for fund_id, a in fund_allocations.split(amount, [(f["fund_id"], f["pct"]) for f in p["funds"]]):
             fund = next(f for f in p["funds"] if f["fund_id"] == fund_id)
-            tags = line_tags(conn, fund_id, with_pool=False) + tags_extra
+            tags = pledge_tags(conn, fund_id, tags_extra)
             for role, dr, cr in (("pledge_discount", a, Decimal(0)), ("contributions", Decimal(0), a)):
                 acct = roles[role]
                 e.lines.append(Line(fund_id, fund["fund"], role, acct["number"] or "", acct["name"] or "", dr, cr, tags))
@@ -250,3 +272,83 @@ def history(conn) -> list[dict]:
     return _rows(conn, """SELECT u.*, coalesce(sum(l.amount), 0) AS amount, count(l.pledge_id) AS pledges
                           FROM pledge_unwind u LEFT JOIN pledge_unwind_line l ON l.unwind_id = u.id
                           GROUP BY u.id ORDER BY u.through_date DESC""")
+
+
+# ---------- releasing paid pledges from time restriction ----------
+
+def build_release(conn, through: date) -> tuple[Entry, list[int], list[dict]]:
+    """One entry releasing every recorded payment, up to `through`, on a posted pledge to a fund
+    without donor restrictions that hasn't been released yet. Returns the entry, each line's
+    Campfire customer and the payments."""
+    act_name, act_tag = _act(conn)
+    tags_extra = [act_tag] if act_tag else []
+    acct = _roles(conn)["releases"]
+    e = Entry(PROCESS, act_name, act_tag, through,
+              f"Pledge payments released from time restriction through {through:%B %-d, %Y}",
+              f"pledge-release-{through.isoformat()}")
+    parts = _rows(conn, """
+        SELECT g.id AS gift_id, g.pledge_id, g.gift_date, g.amount, g.fund_id, f.number || ' ' || f.name AS fund,
+               d.name AS donor, d.campfire_customer_id
+        FROM gift g JOIN pledge p ON p.id = g.pledge_id JOIN pledge_journal j ON j.pledge_id = p.id
+        JOIN fund f ON f.id = g.fund_id JOIN donor d ON d.id = p.donor_id
+        WHERE j.status = 'posted' AND f.restriction = %s AND g.gift_date <= %s AND g.amount > 0
+          AND NOT EXISTS (SELECT 1 FROM pledge_release_line r WHERE r.gift_id = g.id)
+        ORDER BY g.gift_date, g.id
+    """, (UNRESTRICTED, through))
+    customers = []
+    for x in parts:
+        a = Decimal(x["amount"]).quantize(CENT)
+        for restriction, dr, cr in (("temporary", a, Decimal(0)), (UNRESTRICTED, Decimal(0), a)):
+            e.lines.append(Line(x["fund_id"], x["fund"], "releases", acct["number"] or "", acct["name"] or "", dr, cr,
+                                line_tags(conn, x["fund_id"], with_pool=False, restriction=restriction) + tags_extra))
+            customers.append(int(x["campfire_customer_id"]))
+    return e, customers, parts
+
+
+def last_release(conn) -> date | None:
+    found = _rows(conn, "SELECT max(through_date) AS d FROM pledge_release")
+    return found[0]["d"] if found else None
+
+
+def release_blocker(conn, through: date, today: date) -> str | None:
+    last = last_release(conn)
+    if through > month_end(today):
+        return "Pick a month that has started."
+    if last and through <= last:
+        return f"Payments are already released through {last:%B %-d, %Y}."
+    return None
+
+
+def post_release(conn, client: CampfireClient, through: date, campfire_accounts: list[dict], entity_id: int,
+                 today: date) -> Entry:
+    if why := release_blocker(conn, through, today):
+        raise NotPostable(why)
+    e, customers, parts = build_release(conn, through)
+    if not e.lines:
+        raise NotPostable("No pledge payment to a fund without donor restrictions is waiting to be released.")
+    ids = resolve_accounts(campfire_accounts, [e])
+    release_id = conn.execute("INSERT INTO pledge_release (through_date) VALUES (%s) ON CONFLICT DO NOTHING "
+                              "RETURNING id", (through,)).fetchone()
+    if release_id is None:
+        e.status = "posting"
+        return e
+    release_id = release_id[0]
+    resp = client.post(JE_PATH, json=payload(e, entity_id, ids, customers, f"LPR{through:%Y%m}",
+                                             f"pr{through:%Y%m%d}"))
+    if resp.status_code in (200, 201):
+        e.status, e.campfire_je_id = "posted", int(resp.json()["id"])
+        conn.execute("UPDATE pledge_release SET status = 'posted', campfire_je_id = %s, posted_at = now() WHERE id = %s",
+                     (e.campfire_je_id, release_id))
+        for x in parts:
+            conn.execute("INSERT INTO pledge_release_line (release_id, gift_id, pledge_id, amount) VALUES (%s, %s, %s, %s)",
+                         (release_id, x["gift_id"], x["pledge_id"], x["amount"]))
+    else:
+        e.status, e.error = "failed", f"Campfire returned {resp.status_code}: {resp.text[:300]}"
+        conn.execute("DELETE FROM pledge_release WHERE id = %s", (release_id,))
+    return e
+
+
+def release_history(conn) -> list[dict]:
+    return _rows(conn, """SELECT r.*, coalesce(sum(l.amount), 0) AS amount, count(l.gift_id) AS payments
+                          FROM pledge_release r LEFT JOIN pledge_release_line l ON l.release_id = r.id
+                          GROUP BY r.id ORDER BY r.through_date DESC""")

@@ -509,3 +509,22 @@ CREATE TABLE IF NOT EXISTS pledge_rate (
 );
 ALTER TABLE pledge ADD COLUMN IF NOT EXISTS rate_source TEXT;   -- table | typed
 ALTER TABLE pledge ADD COLUMN IF NOT EXISTS rate_note TEXT;     -- why a typed rate differs from the table
+
+-- Time restriction on pledges (Dave, 2026-12-27): a pledge to a fund without donor
+-- restrictions is booked as time-restricted; each recorded payment is released to
+-- unrestricted by a monthly entry, once.
+CREATE TABLE IF NOT EXISTS pledge_release (
+    id              SERIAL PRIMARY KEY,
+    through_date    DATE NOT NULL UNIQUE,
+    status          TEXT NOT NULL DEFAULT 'posting',
+    campfire_je_id  BIGINT,
+    error           TEXT,
+    posted_at       TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS pledge_release_line (
+    release_id  INTEGER NOT NULL REFERENCES pledge_release(id) ON DELETE CASCADE,
+    gift_id     INTEGER NOT NULL UNIQUE REFERENCES gift(id) ON DELETE CASCADE,
+    pledge_id   INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
+    amount      NUMERIC(14,2) NOT NULL,
+    PRIMARY KEY (release_id, gift_id)
+);
