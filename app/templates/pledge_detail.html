@@ -7,7 +7,7 @@
 {% if cf_note %}<p class="muted" style="margin:0 0 14px">{{ cf_note }}</p>{% endif %}
 <div class="grid cols-4" style="margin-bottom:18px">
   <div class="stat"><div class="label"><a class="drill" href="#schedule">Pledged</a></div><div class="value">{{ pledge.total_amount|money }}</div></div>
-  <div class="stat"><div class="label">Present value</div><div class="value">{{ pledge.present_value|money }}</div><div class="note">at {{ pledge.discount_rate|pct }}</div></div>
+  <div class="stat"><div class="label">Present value</div><div class="value">{{ pledge.present_value|money }}</div><div class="note">at {{ pledge.discount_rate|pct }}{% if pledge.rate_source == 'table' %} from the rate table{% elif pledge.rate_note %} · {{ pledge.rate_note }}{% endif %}</div></div>
   <div class="stat"><div class="label"><a class="drill" href="#payments">Paid</a></div><div class="value">{{ paid|money }}</div></div>
   <div class="stat"><div class="label">Still due</div><div class="value">{{ (pledge.total_amount - paid)|money }}</div></div>
 </div>
@@ -26,6 +26,17 @@
 {% if payments %}<table><tr><th>Date</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
 {% for g in payments %}<tr><td>{{ g.gift_date }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No payments yet.</p>{% endif %}</div></div>
+</div>
+<div class="panel" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal for Campfire</h2>
+  <p class="muted" style="margin:0">Books the pledge when it is made: the full amount as Pledges Receivable, {% if journal.lines|selectattr("role", "equalto", "pledge_discount")|list %}less the discount for installments due after a year, and the present value as contribution revenue. The discount then unwinds into contributions month by month (<a href="/pledges/unwind">Discount unwind</a>{% if unwound %}, {{ unwound|money }} so far{% endif %}).{% else %}and the same amount as contribution revenue (nothing is due more than a year out, so there is no discount).{% endif %} Campfire's invoices then move each installment from Pledges Receivable to Accounts Receivable, so nothing is counted twice. The Endowment Execution ID is <b>{{ journal.execution_id }}</b>.</p></div>
+  <div>{% if journal.status == 'posted' %}<span class="badge ok">Posted · JE {{ journal.campfire_je_id }}</span>
+  {% elif journal.status == 'posting' %}<span class="badge warn">Posting started; check Campfire before trying again</span>
+  {% elif journal_blocked %}<span class="badge">{{ journal_blocked }}</span>
+  {% elif connected %}<form method="post" action="/pledges/{{ pledge.id }}/post"><button class="btn" style="white-space:nowrap">Post to Campfire</button></form>
+  {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
+  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
+  {% for l in journal.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
+  <tr class="total"><td colspan="2">Total</td><td class="num">{{ journal.total|money }}</td><td class="num">{{ journal.total|money }}</td></tr></table></div>
 </div>
 <div class="panel" style="margin-top:18px"><h2>Campfire invoices</h2>
 {% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>

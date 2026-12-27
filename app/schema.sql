@@ -471,3 +471,41 @@ CREATE TABLE IF NOT EXISTS pledge_contract (
     created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (pledge_id, fund_id)
 );
+
+-- Pledge accounting (Dave, 2026-12-27). The pledge journal books the promise when it is
+-- made; Campfire's contract invoices then move each installment out of Pledges Receivable
+-- (the product's invoice and revenue accounts are both 12500), so the receivable is
+-- counted once. The discount unwinds into contributions by a monthly entry.
+CREATE TABLE IF NOT EXISTS pledge_journal (
+    pledge_id       INTEGER PRIMARY KEY REFERENCES pledge(id) ON DELETE CASCADE,
+    status          TEXT NOT NULL DEFAULT 'posting',
+    campfire_je_id  BIGINT,
+    error           TEXT,
+    posted_at       TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS pledge_unwind (
+    id              SERIAL PRIMARY KEY,
+    through_date    DATE NOT NULL UNIQUE,
+    status          TEXT NOT NULL DEFAULT 'posting',
+    campfire_je_id  BIGINT,
+    error           TEXT,
+    posted_at       TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS pledge_unwind_line (
+    unwind_id    INTEGER NOT NULL REFERENCES pledge_unwind(id) ON DELETE CASCADE,
+    pledge_id    INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
+    from_date    DATE NOT NULL,
+    through_date DATE NOT NULL,
+    amount       NUMERIC(14,2) NOT NULL,
+    PRIMARY KEY (unwind_id, pledge_id)
+);
+
+-- Pledge discount rates by pledge length (Dave, 2026-12-27). New pledges take the rate for
+-- their length; staff can type another with a reason. A pledge keeps the rate it was made
+-- with: changing the table only affects pledges made afterwards.
+CREATE TABLE IF NOT EXISTS pledge_rate (
+    up_to_years  INTEGER UNIQUE CHECK (up_to_years IS NULL OR up_to_years > 0),  -- NULL = longer than every other row
+    rate         NUMERIC(6,4) NOT NULL CHECK (rate >= 0 AND rate < 1)
+);
+ALTER TABLE pledge ADD COLUMN IF NOT EXISTS rate_source TEXT;   -- table | typed
+ALTER TABLE pledge ADD COLUMN IF NOT EXISTS rate_note TEXT;     -- why a typed rate differs from the table

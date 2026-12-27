@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import json
 from urllib.parse import quote
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +24,7 @@ from . import pledges as pledge_math
 from . import allocations, charts
 from . import customers as cust
 from . import fund_allocations, gift_journals
-from . import pledge_contracts, pledge_invoices, pledge_split
+from . import pledge_contracts, pledge_invoices, pledge_journals, pledge_rates, pledge_split
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -1072,6 +1072,7 @@ def pledge_form_lists(conn) -> dict:
         "pools": rows(conn, "SELECT id, name, unitized FROM pool ORDER BY name"),
         "mixes": {f: {p: format(v.normalize(), "f") for p, v in m.items()} for f, m in allocations.all_mixes(conn).items()},
         "allocs": alloc_choices(conn),
+        "rate_table": [{"up_to": r["up_to_years"], "pct": float(r["rate"] * 100)} for r in pledge_rates.table(conn)],
     }
 
 
@@ -1102,7 +1103,7 @@ def pledge_new_form(request: Request, donor_id: int | None = None):
     with db(request) as conn:
         lists = pledge_form_lists(conn)
     form = {"donor_id": donor_id, "pledge_date": today, "first_due": today, "installments": "5",
-            "frequency": "annual", "discount_rate": "4.00"}
+            "frequency": "annual", "discount_rate": ""}
     return render(request, "pledge_form.html", nav="pledges", form=form, preview=None, error=None, **lists)
 
 
@@ -1148,7 +1149,7 @@ def pledge_split_choice(conn, raw: dict) -> tuple[list[tuple[int, Decimal]], int
 
 def pledge_new(request: Request, raw: dict):
     keys = ("donor_id", "fund_id", "allocation_id", "pledge_date", "total_amount", "installments", "frequency",
-            "first_due", "discount_rate")
+            "first_due", "discount_rate", "rate_note")
     form = {k: str(raw.get(k, "") or "") for k in keys}
     for k in ("donor_id", "fund_id"):
         form[k] = int(form[k]) if form[k].isdigit() else None
@@ -1167,10 +1168,30 @@ def pledge_new(request: Request, raw: dict):
             installments = int(form["installments"])
         except ValueError:
             raise ValueError("Installments must be a whole number") from None
-        try:
-            rate = Decimal(form["discount_rate"] or "0") / 100
-        except InvalidOperation:
-            raise ValueError("Discount rate must be a number") from None
+        if form["frequency"] not in pledge_math.MONTHS or installments < 1:
+            raise ValueError("Pick how often the pledge is paid, and at least one installment")
+        last_due = pledge_math.add_months(first, (installments - 1) * pledge_math.MONTHS[form["frequency"]])
+        with db(request) as conn:
+            table_rate = pledge_rates.rate_for(pledge_rates.table(conn), pledge_rates.term_years(made, last_due))
+        typed = form["discount_rate"].strip().rstrip("%").strip()
+        if typed:
+            try:
+                rate = Decimal(typed) / 100
+            except InvalidOperation:
+                raise ValueError("Discount rate must be a number") from None
+            if rate < 0:
+                raise ValueError("The discount rate cannot be negative")
+        elif table_rate is not None:
+            rate = table_rate
+        elif (last_due - made).days > 365:
+            raise ValueError("Enter a discount rate, or set pledge discount rates on Account setup")
+        else:
+            rate = Decimal(0)  # nothing is due after a year, so nothing is discounted
+        source = "table" if table_rate is not None and rate == table_rate else "typed"
+        if table_rate is not None and rate != table_rate and not form["rate_note"].strip() \
+                and (last_due - made).days > 365:
+            raise ValueError(f"The rate table gives {table_rate * 100:.2f}% for a pledge this long. "
+                             "Say why this pledge uses a different rate.")
         sched = pledge_math.schedule(total, installments, form["frequency"], first, made, rate)
         with db(request) as conn:
             pcts, alloc_id, mix = pledge_split_choice(conn, raw)
@@ -1192,10 +1213,10 @@ def pledge_new(request: Request, raw: dict):
     with db(request) as conn:
         pledge_id = conn.execute("""
             INSERT INTO pledge (donor_id, fund_id, pledge_date, total_amount, installments, frequency,
-                                first_due, discount_rate, present_value, allocation_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+                                first_due, discount_rate, present_value, allocation_id, rate_source, rate_note)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """, (form["donor_id"], pcts[0][0], made, total, installments, form["frequency"], first, rate, pv,
-              alloc_id)).fetchone()[0]
+              alloc_id, source, form["rate_note"].strip() or None)).fetchone()[0]
         for r in sched:
             conn.execute(
                 "INSERT INTO pledge_installment (pledge_id, seq, due_date, amount) VALUES (%s, %s, %s, %s)",
@@ -1203,6 +1224,49 @@ def pledge_new(request: Request, raw: dict):
             )
         pledge_split.save(conn, pledge_id, pcts, mix)
     return RedirectResponse(f"/pledges/{pledge_id}", status_code=303)
+
+
+def last_month_end(today: date) -> date:
+    return date(today.year, today.month, 1) - timedelta(days=1)
+
+
+@staff.get("/pledges/unwind", response_class=HTMLResponse)
+def pledge_unwind_page(request: Request, through: str | None = None, cf_error: str | None = None,
+                       cf_note: str | None = None):
+    today = date.today()
+    try:
+        when = pledge_journals.month_end(date.fromisoformat(through + "-01" if len(through) == 7 else through)) \
+            if through else last_month_end(today)
+    except ValueError:
+        when = last_month_end(today)
+    with db(request) as conn:
+        entry, _, parts = pledge_journals.build_unwind(conn, when)
+        why = pledge_journals.unwind_blocker(conn, when, today)
+        past = pledge_journals.history(conn)
+        tenant, _ = connected_tenant_entity(conn)
+    return render(request, "pledge_unwind.html", nav="pledges", through=when, entry=entry, parts=parts, blocked=why,
+                  history=past, connected=tenant is not None, cf_error=cf_error, cf_note=cf_note)
+
+
+@staff.post("/pledges/unwind")
+def pledge_unwind_post(request: Request, through: str = Form(...)):
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    when = pledge_journals.month_end(date.fromisoformat(through))
+    back = f"/pledges/unwind?through={when.isoformat()}"
+    with db(request) as conn:
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return RedirectResponse(f"{back}&cf_error={quote('Connect a Campfire workspace first.')}", status_code=303)
+        client = campfire_client(tenant)
+        try:
+            e = pledge_journals.post_unwind(conn, client, when, coa.fetch_all(client), entity, date.today())
+        except (journals.JournalError, coa.CoaError, oauth.OAuthError) as exc:
+            return RedirectResponse(f"{back}&cf_error={quote(str(exc))}", status_code=303)
+    if e.status == "failed":
+        return RedirectResponse(f"{back}&cf_error={quote(e.error)}", status_code=303)
+    return RedirectResponse(f"{back}&cf_note={quote('Posted the discount unwind to Campfire.')}", status_code=303)
 
 
 @staff.get("/pledges/{pledge_id}", response_class=HTMLResponse)
@@ -1225,6 +1289,11 @@ def pledge_detail(request: Request, pledge_id: int):
         billed = pledge_invoices.for_contract(conn, contract_ids) if contract_ids else None
         contract_blocker = pledge_contracts.blocker(pledge_contracts.load(conn, pledge_id))
         split = pledge_split.funds(conn, pledge_id)
+        journal = pledge_journals.build_entry(conn, pledge_id)
+        journal_blocked = pledge_journals.blocker(pledge_journals.load(conn, pledge_id))
+        tenant_id, _ = connected_tenant_entity(conn)
+        unwound = rows(conn, "SELECT coalesce(sum(amount), 0) AS s FROM pledge_unwind_line WHERE pledge_id = %s",
+                       (pledge_id,))[0]["s"]
         own_mix = pledge_split.pool_mix(conn, pledge_id)
         pool_names = {r["id"]: r["name"] for r in rows(conn, "SELECT id, name FROM pool")}
         alloc_name = one(conn, "SELECT name FROM fund_allocation WHERE id = %s", (pledge["allocation_id"],))["name"] \
@@ -1233,8 +1302,30 @@ def pledge_detail(request: Request, pledge_id: int):
     return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, schedule=sched,
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
                   contract_blocker=contract_blocker, split=split, alloc_name=alloc_name,
+                  journal=journal, journal_blocked=journal_blocked, connected=tenant_id is not None, unwound=unwound,
                   own_mix=[{"pool": pool_names[k], "pct": v} for k, v in own_mix.items()],
                   cf_error=request.query_params.get("cf_error"), cf_note=request.query_params.get("cf_note"))
+
+
+@staff.post("/pledges/{pledge_id}/post")
+def pledge_post(request: Request, pledge_id: int):
+    """Post the journal that books the pledge: receivable, discount and contribution revenue."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    back = f"/pledges/{pledge_id}"
+    with db(request) as conn:
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return RedirectResponse(f"{back}?cf_error={quote('Connect a Campfire workspace first.')}#journal", status_code=303)
+        client = campfire_client(tenant)
+        try:
+            e = pledge_journals.post(conn, client, pledge_id, coa.fetch_all(client), entity)
+        except (journals.JournalError, coa.CoaError, oauth.OAuthError) as exc:
+            return RedirectResponse(f"{back}?cf_error={quote(str(exc))}#journal", status_code=303)
+    if e.status == "failed":
+        return RedirectResponse(f"{back}?cf_error={quote(e.error)}#journal", status_code=303)
+    return RedirectResponse(f"{back}?cf_note={quote('Posted the pledge journal to Campfire.')}#journal", status_code=303)
 
 
 @staff.post("/pledges/{pledge_id}/campfire-refresh")
@@ -2316,7 +2407,7 @@ NET_ASSET_ROLE = {"permanent": "na_perpetual", "temporary": "na_temporary", "boa
 
 
 def account_page(request: Request, conn, error=None, saved=False, status_code=200, overrides=None, pushed=None,
-                 letterhead_saved=False):
+                 letterhead_saved=False, rates_saved=False, rates_error=None, rate_rows=None):
     roles = rows(conn, "SELECT * FROM account_role ORDER BY sort")
     connected = rows(conn, "SELECT tenant_id, tenant_name, scopes FROM campfire_connection "
                            "WHERE revoked_at IS NULL ORDER BY connected_at DESC LIMIT 1")
@@ -2333,7 +2424,10 @@ def account_page(request: Request, conn, error=None, saved=False, status_code=20
     return render(request, "accounts.html", status_code=status_code, nav="accounts", roles=roles,
                   pool_overrides=overrides_list, connected=connected[0] if connected else None,
                   restrictions=restrictions, error=error, saved=saved, pushed=pushed,
-                  letterhead=letterhead(conn), letterhead_saved=letterhead_saved)
+                  letterhead=letterhead(conn), letterhead_saved=letterhead_saved,
+                  pledge_rates=(rate_rows if rate_rows is not None else pledge_rates.table(conn))
+                  + [{"up_to_years": None, "rate": None}] * 2,
+                  rate_settings=pledge_rates.settings(conn), rates_saved=rates_saved, rates_error=rates_error)
 
 
 @staff.post("/setup/accounts/push")
@@ -2361,9 +2455,10 @@ def accounts_push(request: Request):
 
 
 @staff.get("/setup/accounts", response_class=HTMLResponse)
-def accounts(request: Request, saved: int = 0, letterhead: int = 0):
+def accounts(request: Request, saved: int = 0, letterhead: int = 0, rates: int = 0):
     with db(request) as conn:
-        return account_page(request, conn, saved=bool(saved), letterhead_saved=bool(letterhead))
+        return account_page(request, conn, saved=bool(saved), letterhead_saved=bool(letterhead),
+                            rates_saved=bool(rates))
 
 
 @staff.post("/setup/accounts")
@@ -2584,6 +2679,20 @@ def letterhead_save(request: Request, org_name: str = Form(""), org_address: str
                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
             """, (key, value))
     return RedirectResponse("/setup/accounts?letterhead=1#letterhead", status_code=303)
+
+
+@staff.post("/setup/pledge-rates")
+async def pledge_rates_save(request: Request):
+    form = await request.form()
+    pairs = list(zip(form.getlist("up_to"), form.getlist("rate")))
+    with db(request) as conn:
+        try:
+            parsed = pledge_rates.parse(pairs)
+        except ValueError as exc:
+            kept = [{"up_to_years": u or None, "rate": None} for u, _ in pairs if u.strip()]
+            return account_page(request, conn, status_code=400, rates_error=str(exc), rate_rows=kept or None)
+        pledge_rates.save(conn, parsed, str(form.get("as_of", "")), str(form.get("basis", "")))
+    return RedirectResponse("/setup/accounts?rates=1#pledge-rates", status_code=303)
 
 
 # ---------- Campfire connection ----------

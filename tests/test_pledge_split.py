@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from decimal import Decimal
 from pathlib import Path
 
 import psycopg
@@ -94,3 +95,30 @@ def test_one_fund_pledge_with_its_own_pool_mix(app_client):
     assert staff.rows(conn, "SELECT pool_id, pct FROM pledge_pool_mix WHERE pledge_id = %s", (pid,))[0]["pool_id"] == pool
     form = client.get(f"/gifts/new?pledge_id={pid}").text
     assert 'value="1" checked id="custom-alloc"' in form
+
+
+@needs_db
+def test_rate_table_fills_new_pledges_and_a_different_rate_needs_a_reason(app_client):
+    conn, client = app_client
+    fund = staff.rows(conn, "SELECT id FROM fund ORDER BY number LIMIT 1")[0]["id"]
+    donor = conn.execute("INSERT INTO donor (name) VALUES ('Reyes') RETURNING id").fetchone()[0]
+    r = client.post("/setup/pledge-rates", follow_redirects=False,
+                    data={"up_to": ["3", "", ""], "rate": ["4", "5.5", ""], "as_of": "2026-12-27", "basis": "test"})
+    assert r.status_code == 303
+    assert "Pledge discount rates" in client.get("/setup/accounts").text
+    five_years = {**BASE, "installments": "5", "donor_id": str(donor), "allocation_id": "", "fund_id": str(fund)}
+
+    # Blank rate: the table's rate for a 4-year pledge (the open-ended row).
+    r = client.post("/pledges/new", follow_redirects=False, data={**five_years, "discount_rate": ""})
+    assert r.status_code == 303
+    pid = int(r.headers["location"].rsplit("/", 1)[1])
+    p = staff.rows(conn, "SELECT discount_rate, rate_source FROM pledge WHERE id = %s", (pid,))[0]
+    assert p["discount_rate"] == Decimal("0.055") and p["rate_source"] == "table"
+
+    bad = client.post("/pledges/new", data={**five_years, "discount_rate": "3"})
+    assert bad.status_code == 400 and "5.50%" in bad.text and "Say why" in bad.text
+    r = client.post("/pledges/new", follow_redirects=False,
+                    data={**five_years, "discount_rate": "3", "rate_note": "Board-guaranteed gift"})
+    pid = int(r.headers["location"].rsplit("/", 1)[1])
+    p = staff.rows(conn, "SELECT discount_rate, rate_source, rate_note FROM pledge WHERE id = %s", (pid,))[0]
+    assert p == {"discount_rate": Decimal("0.03"), "rate_source": "typed", "rate_note": "Board-guaranteed gift"}
