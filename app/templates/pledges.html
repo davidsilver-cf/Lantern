@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_datefilter.html" import list_filter %}
 {% block title %}Pledges{% endblock %}
 {% block body %}
-<div class="head"><div><h1>Pledges</h1><div class="sub">Each pledge becomes a Campfire contract with a billing schedule</div></div><a class="btn" href="/pledges/new">New pledge</a></div>
+<div class="head"><div><h1>Pledges</h1><div class="sub">Each pledge becomes a Campfire contract with a billing schedule</div></div><div><a class="btn ghost" href="/pledges/unwind">Discount unwind</a> <a class="btn" href="/pledges/new">New pledge</a></div></div>
 <div class="panel">
 {{ list_filter([("All pledges", "/pledges", not open_only), ("Still to be paid", "/pledges?status=open", open_only)]) }}
 {% if pledges %}<table><tr><th>Donor</th><th>Fund</th><th>Pledged</th><th>Schedule</th><th class="num">Amount</th><th class="num">Present value</th><th class="num">Paid</th><th class="num">Still due</th><th>Campfire</th></tr>

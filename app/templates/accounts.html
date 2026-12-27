@@ -1,14 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Account setup<div class="panel" id="letterhead" style="max-width:640px"><h2>Letterhead</h2>
-  <p class="muted">Printed at the top of every gift receipt and giving statement.</p>
-  <form method="post" action="/setup/letterhead" class="stack">
-    <label>Organization name<input name="org_name" value="{{ letterhead.org_name }}"></label>
-    <label>Address<textarea name="org_address" rows="3">{{ letterhead.org_address }}</textarea></label>
-    <label>Tax ID (EIN)<input name="org_tax_id" value="{{ letterhead.org_tax_id }}" placeholder="12-3456789"></label>
-    <div><button class="btn">Save letterhead</button></div>
-  </form>
-</div>
-{% endblock %}
+{% block title %}Account setup{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Account setup</h1><div class="sub">The Campfire GL account each kind of posting goes to</div></div>
   <div class="actions">
@@ -57,6 +48,22 @@ Leave the number blank for an account you already have.</div>
 {% for label, r, t in restrictions %}<tr><td>{{ label }}</td><td>{{ r.number or "" }} {{ r.name }}</td>
 <td>{% if t and t.campfire_tag_id %}{{ t.tag_name }} <span class="muted">({{ t.campfire_tag_id }})</span>{% else %}<span class="badge">None</span>{% endif %}</td></tr>{% endfor %}
 </table></div>
+<div class="panel" id="pledge-rates" style="max-width:640px"><h2>Pledge discount rates</h2>
+  <p class="muted">Installments due more than a year out are discounted to present value (ASC 958-310). A new pledge takes the rate for its length, from the pledge date to its last payment; staff can type another with a reason. A pledge keeps its rate for life, so changing this table only affects pledges made afterwards. Typically a Treasury yield for a similar term plus a premium for the risk of not being paid, agreed with your auditors.</p>
+  {% if rates_error %}<p class="error">{{ rates_error }}</p>{% endif %}
+  {% if rates_saved %}<div class="callout saved">Rates saved.</div>{% endif %}
+  <form method="post" action="/setup/pledge-rates" class="stack">
+    <table class="mix"><tr><th>Pledges up to (years)</th><th class="num">Rate (%)</th></tr>
+    {% for r in pledge_rates %}<tr><td><input name="up_to" value="{{ r.up_to_years or '' }}" inputmode="numeric" placeholder="Longer" aria-label="Up to years"></td><td class="num"><input name="rate" value="{{ '%.2f'|format(r.rate * 100) if r.rate is not none else '' }}" inputmode="decimal" aria-label="Rate"></td></tr>{% endfor %}
+    </table>
+    <p class="hint" style="margin:0">Leave the length blank on one row for every longer pledge. Clear a row to remove it.</p>
+    <div class="row">
+      <label>Rates as of<input type="date" name="as_of" value="{{ rate_settings.as_of }}"></label>
+      <label>Basis <span class="hint">For the audit file</span><input name="basis" value="{{ rate_settings.basis }}" placeholder="e.g. Treasury yield for the term plus a risk premium"></label>
+    </div>
+    <div><button class="btn">Save rates</button></div>
+  </form>
+</div>
 <div class="panel" id="letterhead" style="max-width:640px"><h2>Letterhead</h2>
   <p class="muted">Printed at the top of every gift receipt and giving statement.</p>
   <form method="post" action="/setup/letterhead" class="stack">
