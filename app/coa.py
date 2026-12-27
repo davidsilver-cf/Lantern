@@ -29,6 +29,7 @@ CAMPFIRE_TYPES = {
     "na_temporary": ("EQUITY", "EQUITY", "NONE"),
     "na_perpetual": ("EQUITY", "EQUITY", "NONE"),
     "contributions": ("REVENUE", "INCOME", "NONE"),
+    "releases": ("REVENUE", "INCOME", "NONE"),
     "investment_income": ("REVENUE", "INCOME", "NONE"),
     "realized_gl": ("OTHER_EXPENSE", "REALIZED_GAIN_LOSS", "NONE"),
     "unrealized_gl": ("OTHER_EXPENSE", "UNREALIZED_GAIN_LOSS", "NONE"),

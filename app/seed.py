@@ -67,6 +67,7 @@ ACCOUNT_ROLES = [
     ("na_temporary", "Net assets", "With donor restrictions - temporary", "Temporarily restricted funds", "Equity", "32000", "Net Assets With Donor Restrictions - Temporary"),
     ("na_perpetual", "Net assets", "With donor restrictions - perpetual", "Permanently restricted endowment corpus", "Equity", "33000", "Net Assets With Donor Restrictions - Perpetual"),
     ("contributions", "Revenue", "Contributions", "Gifts and the present value of new pledges", "Revenue", "41000", "Contributions"),
+    ("releases", "Revenue", "Released from restriction", "Pledge payments moving from time-restricted to unrestricted (a debit and a credit, told apart by the Restriction tag)", "Revenue", "49000", "Net Assets Released from Restrictions"),
     ("investment_income", "Revenue", "Investment income", "Interest and dividends allocated from pools", "Revenue", "42000", "Investment Income"),
     ("realized_gl", "Revenue", "Realized gain/loss", "Gains and losses on sales", "Revenue", "", "Realized Gain/Loss (existing account)"),
     ("unrealized_gl", "Revenue", "Unrealized gain/loss", "Change in pool value from each valuation", "Revenue", "", "Unrealized Gain/Loss (existing account)"),

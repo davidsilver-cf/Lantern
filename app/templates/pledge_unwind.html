@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Pledge discount unwind{% endblock %}
+{% block title %}Pledge discount unwind and releases{% endblock %}
 {% block body %}
-<div class="head"><div><h1>Pledge discount unwind</h1><div class="sub">Each month, the discount on pledges due after a year moves into contribution revenue as the payment dates get closer. One entry covers every posted pledge.</div></div><a class="btn ghost" href="/pledges">Pledges</a></div>
+<div class="head"><div><h1>Pledge discount unwind and releases</h1><div class="sub">Each month, the discount on pledges due after a year moves into contribution revenue as the payment dates get closer, and payments on pledges to funds without donor restrictions are released from time restriction. Each is one entry for every posted pledge.</div></div><a class="btn ghost" href="/pledges">Pledges</a></div>
 {% if cf_error %}<p class="error" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
 {% if cf_note %}<p class="notice" style="margin:0 0 14px">{{ cf_note }}</p>{% endif %}
-<div class="panel"><div class="head" style="margin:0"><div>
+<div class="panel"><h2>Discount unwind</h2><div class="head" style="margin:0"><div>
   <form method="get" class="inline"><label>Through the end of <input type="month" name="through" value="{{ through.strftime('%Y-%m') }}" onchange="this.form.submit()"></label></form>
   <p class="muted" style="margin:8px 0 0">The Endowment Execution ID is <b>{{ entry.execution_id }}</b>.</p></div>
   <div>{% if blocked %}<span class="badge">{{ blocked }}</span>
@@ -24,4 +24,24 @@
 {% if history %}<div class="panel"><h2>Posted</h2>
 <table><tr><th>Through</th><th class="num">Pledges</th><th class="num">Unwound</th><th>Campfire</th></tr>
 {% for h in history %}<tr><td>{{ h.through_date }}</td><td class="num">{{ h.pledges }}</td><td class="num">{{ h.amount|money }}</td><td>{% if h.status == 'posted' %}<span class="badge ok">JE {{ h.campfire_je_id }}</span>{% else %}<span class="badge warn">Posting started</span>{% endif %}</td></tr>{% endfor %}</table></div>{% endif %}
+<div class="panel" id="release"><h2>Release from time restriction</h2>
+<p class="muted" style="margin:0 0 10px">A pledge to a fund without donor restrictions is booked as time-restricted, since the money can't be spent until it arrives. Each payment recorded on the pledge moves from <b>With Donor Restrictions - Temporary</b> to <b>Without Donor Restrictions</b>. Pledges to restricted funds keep the fund's own restriction and don't appear here.</p>
+<div class="head" style="margin:0"><div><p class="muted" style="margin:0">Payments recorded through {{ through.strftime('%B %-d, %Y') }}. The Endowment Execution ID is <b>{{ release.execution_id }}</b>.</p></div>
+  <div>{% if release_blocked %}<span class="badge">{{ release_blocked }}</span>
+  {% elif not release.lines %}<span class="badge">Nothing to release</span>
+  {% elif connected %}<form method="post" action="/pledges/release"><input type="hidden" name="through" value="{{ through.isoformat() }}"><button class="btn">Post to Campfire</button></form>
+  {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
+{% if released %}
+<table style="margin-top:12px"><tr><th>Pledge</th><th>Fund</th><th>Paid</th><th class="num">Released</th></tr>
+{% for x in released %}<tr><td><a href="/pledges/{{ x.pledge_id }}">{{ x.donor }}</a></td><td>{{ x.fund }}</td><td>{{ x.gift_date }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}
+<tr class="total"><td colspan="3">Total</td><td class="num">{{ released|sum(attribute='amount')|money }}</td></tr></table>
+<h3 style="margin-top:18px">The entry</h3>
+<div class="wide"><table><tr><th>Fund</th><th>Account</th><th>Restriction</th><th class="num">Debit</th><th class="num">Credit</th></tr>
+{% for l in release.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ "With Donor Restrictions - Temporary" if l.debit else "Without Donor Restrictions" }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
+<tr class="total"><td colspan="3">Total</td><td class="num">{{ release.total|money }}</td><td class="num">{{ release.total|money }}</td></tr></table></div>
+{% else %}<p class="muted" style="margin-top:12px">Only payments on pledges whose own journal is posted are released.</p>{% endif %}
+{% if release_history %}<h3 style="margin-top:18px">Posted</h3>
+<table><tr><th>Through</th><th class="num">Payments</th><th class="num">Released</th><th>Campfire</th></tr>
+{% for h in release_history %}<tr><td>{{ h.through_date }}</td><td class="num">{{ h.payments }}</td><td class="num">{{ h.amount|money }}</td><td>{% if h.status == 'posted' %}<span class="badge ok">JE {{ h.campfire_je_id }}</span>{% else %}<span class="badge warn">Posting started</span>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+</div>
 {% endblock %}
