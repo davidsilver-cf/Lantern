@@ -137,12 +137,12 @@ def payload(p: dict, amounts: dict, entity_id: int, product_id: int | None, tags
     }
 
 
-def contract_tags(conn, fund_ids: list[int]) -> list[int]:
-    """The tags every fund of the pledge shares, as the pledge journal tags them (so a fund
+def contract_tags(conn, funds: list[dict]) -> list[int]:
+    """The tags every fund of the pledge shares, as the pledge journal tags them (so a pledge
     without donor restrictions shows as time-restricted). One fund: all its tags."""
     act = _q(conn, "SELECT campfire_tag_id FROM activity_tag WHERE process = 'contribution'")
     extra = [int(act[0]["campfire_tag_id"])] if act and act[0]["campfire_tag_id"] else []
-    sets = [pledge_tags(conn, f, extra) for f in fund_ids]
+    sets = [pledge_tags(conn, f, extra) for f in funds]
     first = sets[0]
     return [t for t in first if all(t in s for s in sets[1:])]
 
@@ -154,8 +154,8 @@ def _send(conn, client: CampfireClient, p: dict, entity_id: int) -> int:
     ids = [f["fund_id"] for f in p["funds"]]
     act = _q(conn, "SELECT campfire_tag_id FROM activity_tag WHERE process = 'contribution'")
     extra = [int(act[0]["campfire_tag_id"])] if act and act[0]["campfire_tag_id"] else []
-    body = payload(p, amounts, entity_id, product_id, contract_tags(conn, ids), {f: fund_label(conn, f) for f in ids},
-                   {f: pledge_tags(conn, f, extra) for f in ids})
+    body = payload(p, amounts, entity_id, product_id, contract_tags(conn, p["funds"]), {f: fund_label(conn, f) for f in ids},
+                   {f["fund_id"]: pledge_tags(conn, f, extra) for f in p["funds"]})
     resp = client.post(CONTRACT_PATH, json=body)
     if resp.status_code in (401, 403):
         err = ("Campfire refused to create the contract. Add the permission for revenue contracts to the "

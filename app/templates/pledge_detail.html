@@ -18,8 +18,14 @@
 {% for r in schedule %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}</table></div>
 <div><div class="panel"><h2>Where the money goes</h2>
 <p class="muted">{% if alloc_name %}From the allocation "{{ alloc_name }}". {% endif %}Each payment is split this way{% if own_mix %} and invested by this pledge's own pool mix{% else %} and follows each fund's default pool mix{% endif %}.</p>
-<table><tr><th>Fund</th><th class="num">Share</th><th class="num">Pledged</th></tr>
-{% for x in split %}<tr><td>{{ x.fund }}</td><td class="num">{{ x.pct|mixpct }}</td><td class="num">{{ (pledge.total_amount * x.pct / 100)|money }}</td></tr>{% endfor %}</table>
+<table><tr><th>Fund</th><th>Restriction</th><th class="num">Share</th><th class="num">Pledged</th></tr>
+{% for x in split %}<tr><td>{{ x.fund }}</td><td>{{ GIFT_RESTRICTIONS[x.restriction] }}</td><td class="num">{{ x.pct|mixpct }}</td><td class="num">{{ (pledge.total_amount * x.pct / 100)|money }}</td></tr>{% endfor %}</table>
+{% if pledge.restriction_note %}<p style="margin:10px 0 0">For: {{ pledge.restriction_note }}</p>{% endif %}
+{% if restriction_locked %}<p class="hint" style="margin:10px 0 0">{{ restriction_locked }}</p>
+{% else %}<details style="margin-top:10px"><summary>Update the restriction</summary><form method="post" action="/pledges/{{ pledge.id }}/restriction" class="stack" style="margin-top:10px">
+  <label>Restriction<select name="restriction">{% for k, v in DONOR_RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if split[0].restriction == k }}>{{ v }}</option>{% endfor %}<option value="fund">Each fund's own</option></select></label>
+  <label>What it's for<input name="restriction_note" value="{{ pledge.restriction_note or '' }}"></label>
+  <div class="actions"><button class="btn">Update restriction</button></div></form></details>{% endif %}
 {% if own_mix %}<p class="muted" style="margin-top:10px">Pools: {% for m in own_mix %}{{ m.pool }} {{ m.pct|mixpct }}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
 </div>
 <div class="panel" id="payments"><h2>Payments</h2>
@@ -28,7 +34,7 @@
 {% else %}<p class="muted">No payments yet.</p>{% endif %}</div></div>
 </div>
 <div class="panel" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal for Campfire</h2>
-  <p class="muted" style="margin:0">Books the pledge when it is made: the full amount as Pledges Receivable, {% if journal.lines|selectattr("role", "equalto", "pledge_discount")|list %}less the discount for installments due after a year, and the present value as contribution revenue. The discount then unwinds into contributions month by month (<a href="/pledges/unwind">Discount unwind</a>{% if unwound %}, {{ unwound|money }} so far{% endif %}).{% else %}and the same amount as contribution revenue (nothing is due more than a year out, so there is no discount).{% endif %} Campfire's invoices then move each installment from Pledges Receivable to Accounts Receivable, so nothing is counted twice. {% if time_restricted %}A pledge to a fund without donor restrictions is time-restricted until paid; each payment is then <a href="/pledges/unwind#release">released</a>. {% endif %}The Endowment Execution ID is <b>{{ journal.execution_id }}</b>.</p></div>
+  <p class="muted" style="margin:0">Books the pledge when it is made: the full amount as Pledges Receivable, {% if journal.lines|selectattr("role", "equalto", "pledge_discount")|list %}less the discount for installments due after a year, and the present value as contribution revenue. The discount then unwinds into contributions month by month (<a href="/pledges/unwind">Discount unwind</a>{% if unwound %}, {{ unwound|money }} so far{% endif %}).{% else %}and the same amount as contribution revenue (nothing is due more than a year out, so there is no discount).{% endif %} Campfire's invoices then move each installment from Pledges Receivable to Accounts Receivable, so nothing is counted twice. {% if time_restricted %}A pledge without donor restrictions is time-restricted until paid; each payment is then <a href="/pledges/unwind#release">released</a>. {% endif %}The Endowment Execution ID is <b>{{ journal.execution_id }}</b>.</p></div>
   <div>{% if journal.status == 'posted' %}<span class="badge ok">Posted · JE {{ journal.campfire_je_id }}</span>
   {% elif journal.status == 'posting' %}<span class="badge warn">Posting started; check Campfire before trying again</span>
   {% elif journal_blocked %}<span class="badge">{{ journal_blocked }}</span>

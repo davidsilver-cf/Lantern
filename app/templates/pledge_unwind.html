@@ -25,7 +25,7 @@
 <table><tr><th>Through</th><th class="num">Pledges</th><th class="num">Unwound</th><th>Campfire</th></tr>
 {% for h in history %}<tr><td>{{ h.through_date }}</td><td class="num">{{ h.pledges }}</td><td class="num">{{ h.amount|money }}</td><td>{% if h.status == 'posted' %}<span class="badge ok">JE {{ h.campfire_je_id }}</span>{% else %}<span class="badge warn">Posting started</span>{% endif %}</td></tr>{% endfor %}</table></div>{% endif %}
 <div class="panel" id="release"><h2>Release from time restriction</h2>
-<p class="muted" style="margin:0 0 10px">A pledge to a fund without donor restrictions is booked as time-restricted, since the money can't be spent until it arrives. Each payment recorded on the pledge moves from <b>With Donor Restrictions - Temporary</b> to <b>Without Donor Restrictions</b>. Pledges to restricted funds keep the fund's own restriction and don't appear here.</p>
+<p class="muted" style="margin:0 0 10px">A pledge without donor restrictions is booked as time-restricted, since the money can't be spent until it arrives. Each payment recorded on the pledge moves from <b>With Donor Restrictions - Temporary</b> to <b>Without Donor Restrictions</b>. Pledges to restricted funds keep the fund's own restriction and don't appear here.</p>
 <div class="head" style="margin:0"><div><p class="muted" style="margin:0">Payments recorded through {{ through.strftime('%B %-d, %Y') }}. The Endowment Execution ID is <b>{{ release.execution_id }}</b>.</p></div>
   <div>{% if release_blocked %}<span class="badge">{{ release_blocked }}</span>
   {% elif not release.lines %}<span class="badge">Nothing to release</span>

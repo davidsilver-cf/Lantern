@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "base.html" %}{% import "_restriction.html" as restriction with context %}
 {% block title %}New pledge{% endblock %}
 {% block body %}
 <div class="head"><div><h1>New pledge</h1><div class="sub">Installments due more than a year out are discounted to present value (ASC 958-310)</div></div></div>
@@ -51,6 +51,7 @@
     inputs.forEach(i => i.addEventListener("input", sum));
     options({{ 'pick.dataset.chosen' if 'allocation_id' in form else 'null' }}); apply();
   })();</script>
+  {{ restriction.fields(form, donors, "pledge") }}
   <div class="row">
     <label>Pledge date<input type="date" name="pledge_date" value="{{ form.pledge_date }}" required></label>
     <label>Total pledged ($)<input name="total_amount" value="{{ form.total_amount or '' }}" inputmode="decimal" required></label>
@@ -93,8 +94,8 @@
 <table><tr><th>#</th><th>Due</th><th class="num">Amount</th><th class="num">Present value</th></tr>
 {% for r in preview.rows %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td><td class="num">{{ r.present_value|money }}</td></tr>{% endfor %}
 <tr><td></td><td><b>Total</b></td><td class="num"><b>{{ preview.total|money }}</b></td><td class="num"><b>{{ preview.pv|money }}</b></td></tr></table>
-{% if preview.split|length > 1 %}<h3>Split</h3><table><tr><th>Fund</th><th class="num">Share</th><th class="num">Pledged</th></tr>
-{% for x in preview.split %}<tr><td>{{ x.fund }}</td><td class="num">{{ x.pct|mixpct }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}</table>{% endif %}
+{% if preview.split %}<h3>Funds</h3><table><tr><th>Fund</th><th>Restriction</th><th class="num">Share</th><th class="num">Pledged</th></tr>
+{% for x in preview.split %}<tr><td>{{ x.fund }}</td><td>{{ GIFT_RESTRICTIONS[x.restriction] }}</td><td class="num">{{ x.pct|mixpct }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}</table>{% endif %}
 <p>Contribution revenue now: <b>{{ preview.pv|money }}</b>. Discount to unwind over the term: <b>{{ preview.discount|money }}</b>.</p>
 </div>{% endif %}
 {% endblock %}

@@ -16,6 +16,31 @@
   <p>No goods or services were provided in exchange for this contribution.</p>
   <p class="muted">Please keep this receipt for your tax records.</p>
 </div>
+<div class="panel noprint" id="restriction" style="margin-top:18px"><h2>Restriction</h2>
+  <p class="muted">Set when the gift was recorded. Changing the donor's restriction doesn't change it; update it here if the donor agrees to new terms.</p>
+  {% if reclassed %}<p class="notice">Posted to Campfire.</p>{% endif %}
+  {% if restrict_error %}<p class="error">{{ restrict_error }}</p>{% endif %}
+  <table><tr><th>Fund</th><th class="num">Amount</th><th>Restriction</th><th>What it's for</th></tr>
+  {% for l in lines %}<tr><td>{{ l.fund }}</td><td class="num">{{ l.amount|money }}</td><td>{{ GIFT_RESTRICTIONS[l.restriction] }}{% if l.restriction != l.fund_restriction %}<div class="muted">Fund: {{ RESTRICTIONS[l.fund_restriction] }}</div>{% endif %}</td><td>{{ l.restriction_note or "" }}</td></tr>{% endfor %}</table>
+  {% if gift.pledge_id %}<p class="muted" style="margin:10px 0 0">A pledge payment keeps <a href="/pledges/{{ gift.pledge_id }}">its pledge's</a> restriction.</p>
+  {% else %}{% for l in lines if l.fund_restriction != 'pass_through' %}<details style="margin-top:10px"><summary>Update the restriction{% if lines|length > 1 %} on {{ l.fund }}{% endif %}</summary>
+  <form method="post" action="/gifts/{{ l.id }}/restriction" class="stack" style="margin-top:10px"><div class="row">
+    <label>Restriction<select name="restriction">{% for k, v in DONOR_RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if l.restriction == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label>What it's for<input name="restriction_note" value="{{ l.restriction_note or '' }}"></label></div>
+    <label>Why it's changing <span class="hint">Kept with the gift for the audit file</span><input name="reason" required></label>
+    <div class="actions"><button class="btn">Update restriction</button></div></form></details>{% endfor %}{% endif %}
+  {% for x in reclass %}<div style="margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px">
+    <h3 style="margin-top:0">Reclassifying entry{% if lines|length > 1 %} for {{ x.gift.fund }}{% endif %}</h3>
+    <p class="muted">Campfire still has this gift as {{ GIFT_RESTRICTIONS[x.gift.booked]|lower }}. This entry moves it to {{ GIFT_RESTRICTIONS[x.gift.restriction]|lower }} and leaves the gift's own journal as it is.</p>
+    {% if x.blocked %}<span class="badge">{{ x.blocked }}</span>
+    {% elif connected %}<form method="post" action="/gifts/{{ x.gift.id }}/reclass" class="inline"><label>Entry date <input type="date" name="entry_date" value="{{ today }}" min="{{ gift.gift_date }}" required></label> <button class="btn">Post to Campfire</button></form>
+    {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}
+    <div class="wide"><table style="margin-top:12px"><tr><th>Account</th><th>Restriction</th><th class="num">Debit</th><th class="num">Credit</th></tr>
+    {% for l in x.entry.lines %}<tr><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ GIFT_RESTRICTIONS[l.restriction] }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}</table></div></div>{% endfor %}
+  {% if changes or reclasses %}<h3>History</h3><table><tr><th>Date</th><th>Fund</th><th>Change</th><th></th></tr>
+  {% for c in changes %}<tr><td>{{ c.changed_at.date() }}</td><td>{{ c.fund }}</td><td>{% if c.from_restriction != c.to_restriction %}{{ GIFT_RESTRICTIONS[c.from_restriction] }} to {{ GIFT_RESTRICTIONS[c.to_restriction]|lower }}{% else %}Wording updated{% endif %}</td><td>{{ c.reason }}</td></tr>{% endfor %}
+  {% for c in reclasses %}<tr><td>{{ c.entry_date }}</td><td>{{ c.fund }}</td><td>Reclassified in Campfire to {{ GIFT_RESTRICTIONS[c.to_restriction]|lower }}</td><td><span class="badge ok">JE {{ c.campfire_je_id }}</span></td></tr>{% endfor %}</table>{% endif %}
+</div>
 <div class="panel noprint" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal for Campfire</h2>
   <p class="muted" style="margin:0">One entry for the whole gift. {% if gift.method == 'stock' %}The shares go straight to Investments in pools.{% else %}The money sits in Gifts awaiting investment until it is moved into a pool.{% endif %} Every line carries the donor's Campfire customer and the fund, pool, restriction and Contribution tags; the Endowment Execution ID is <b>{{ entry.execution_id }}</b>.</p></div>
   <div>{% if entry.status == 'posted' %}<span class="badge ok">Posted · JE {{ entry.campfire_je_id }}</span>
@@ -25,9 +50,9 @@
   {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
   {% if posted %}<p class="notice" style="margin-top:12px">Posted to Campfire.</p>{% endif %}
   {% if post_error %}<p class="error" style="margin-top:12px">{{ post_error }}</p>{% endif %}
-  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-  {% for l in entry.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
-  <tr class="total"><td colspan="2">Total</td><td class="num">{{ entry.total|money }}</td><td class="num">{{ entry.total|money }}</td></tr></table></div>
+  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Account</th><th>Restriction</th><th class="num">Debit</th><th class="num">Credit</th></tr>
+  {% for l in entry.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ GIFT_RESTRICTIONS[l.restriction] }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
+  <tr class="total"><td colspan="3">Total</td><td class="num">{{ entry.total|money }}</td><td class="num">{{ entry.total|money }}</td></tr></table></div>
 </div>
 {% if gift.method != 'stock' %}
 <div class="panel noprint" id="transfer" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Move into investments</h2>

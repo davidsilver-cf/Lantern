@@ -18,14 +18,16 @@ def _rows(conn, sql, args=()):
 
 
 def funds(conn, pledge_id: int) -> list[dict]:
-    """[{fund_id, fund, pct}], largest first. A pledge saved before splits existed is 100% its fund."""
+    """[{fund_id, fund, pct, restriction}], largest first. A pledge saved before splits existed is 100% its fund."""
     found = _rows(conn, """
-        SELECT pf.fund_id, f.number || ' ' || f.name AS fund, pf.pct
+        SELECT pf.fund_id, f.number || ' ' || f.name AS fund, pf.pct,
+               coalesce(pf.restriction, f.restriction) AS restriction
         FROM pledge_fund pf JOIN fund f ON f.id = pf.fund_id WHERE pf.pledge_id = %s ORDER BY pf.pct DESC, f.number
     """, (pledge_id,))
     if found:
         return found
-    return _rows(conn, """SELECT p.fund_id, f.number || ' ' || f.name AS fund, 100::numeric AS pct
+    return _rows(conn, """SELECT p.fund_id, f.number || ' ' || f.name AS fund, 100::numeric AS pct,
+                                 f.restriction
                           FROM pledge p JOIN fund f ON f.id = p.fund_id WHERE p.id = %s""", (pledge_id,))
 
 
@@ -34,10 +36,12 @@ def pool_mix(conn, pledge_id: int) -> dict[int, Decimal]:
                                                     (pledge_id,))}
 
 
-def save(conn, pledge_id: int, pcts: list[tuple[int, Decimal]], mix: dict[int, Decimal] | None) -> None:
+def save(conn, pledge_id: int, pcts: list[tuple[int, Decimal]], mix: dict[int, Decimal] | None,
+         classes: dict[int, str] | None = None) -> None:
     conn.execute("DELETE FROM pledge_fund WHERE pledge_id = %s", (pledge_id,))
     for fund_id, pct in pcts:
-        conn.execute("INSERT INTO pledge_fund (pledge_id, fund_id, pct) VALUES (%s, %s, %s)", (pledge_id, fund_id, pct))
+        conn.execute("INSERT INTO pledge_fund (pledge_id, fund_id, pct, restriction) VALUES (%s, %s, %s, %s)",
+                     (pledge_id, fund_id, pct, (classes or {}).get(fund_id)))
     conn.execute("DELETE FROM pledge_pool_mix WHERE pledge_id = %s", (pledge_id,))
     for pool_id, pct in (mix or {}).items():
         conn.execute("INSERT INTO pledge_pool_mix (pledge_id, pool_id, pct) VALUES (%s, %s, %s)", (pledge_id, pool_id, pct))

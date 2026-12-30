@@ -33,7 +33,7 @@ from . import vendors as vendor_sync
 from . import coa
 from . import journals
 from . import reports
-from . import overview, rollforward
+from . import overview, restrictions, rollforward
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -108,7 +108,7 @@ def mixpct(value) -> str:
 
 TEMPLATES.env.filters["mixpct"] = mixpct
 TEMPLATES.env.globals.update(
-    RESTRICTIONS=RESTRICTIONS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS, UNDERWATER_RULES=spending.UNDERWATER_RULES,
+    RESTRICTIONS=RESTRICTIONS, DONOR_RESTRICTIONS=restrictions.CHOICES, GIFT_RESTRICTIONS=restrictions.LABELS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS, UNDERWATER_RULES=spending.UNDERWATER_RULES,
     FEE_MODES=spending.FEE_MODES, UNDERWATER_RESTRICTIONS=spending.UNDERWATER_RESTRICTIONS,
     FREQUENCIES=FREQUENCIES, VALUATION_FREQ=VALUATION_FREQ, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
     STATEMENT_LABELS=stmt.LABELS, STATEMENT_TARGET=STATEMENT_TARGET,
@@ -678,15 +678,17 @@ def donor_new_form(request: Request):
 def donor_new(
     request: Request, name: str = Form(...), kind: str = Form("individual"),
     email: str = Form(""), phone: str = Form(""), address: str = Form(""), notes: str = Form(""),
+    restriction: str = Form(""), restriction_note: str = Form(""),
     customer: str = Form(""),
 ):
     choice = parse_customer_choice(customer)
-    if kind not in DONOR_KINDS or not name.strip():
+    if kind not in DONOR_KINDS or not name.strip() or (restriction and restriction not in restrictions.CHOICES):
         with db(request) as conn:
             cc = customer_choices(conn)
         return render(request, "donor_form.html", status_code=400, nav="donors",
                       donor={"name": name, "kind": kind, "email": email, "phone": phone,
-                             "address": address, "notes": notes},
+                             "address": address, "notes": notes, "restriction": restriction,
+                             "restriction_note": restriction_note},
                       customer_choice=customer, error="A donor needs a name and a type.", **cc)
     with db(request) as conn:
         if isinstance(choice, int):
@@ -695,14 +697,16 @@ def donor_new(
                 cc = customer_choices(conn)
                 return render(request, "donor_form.html", status_code=400, nav="donors",
                               donor={"name": name, "kind": kind, "email": email, "phone": phone,
-                                     "address": address, "notes": notes},
+                                     "address": address, "notes": notes, "restriction": restriction,
+                             "restriction_note": restriction_note},
                               customer_choice=customer, error=f"That Campfire customer is already linked to {other}.",
                               **cc)
         donor_id = conn.execute("""
-            INSERT INTO donor (kind, name, email, phone, address, notes)
-            VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+            INSERT INTO donor (kind, name, email, phone, address, notes, restriction, restriction_note)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """, (kind, name.strip(), email.strip() or None, phone.strip() or None,
-              address.strip() or None, notes.strip() or None)).fetchone()[0]
+              address.strip() or None, notes.strip() or None, restriction or None,
+              restriction_note.strip() or None)).fetchone()[0]
     with db(request) as conn:
         err = apply_customer_choice(conn, donor_id, choice)
     if err:
@@ -722,18 +726,23 @@ def donor_edit_form(request: Request, donor_id: int):
 def donor_edit(
     request: Request, donor_id: int, name: str = Form(...), kind: str = Form("individual"),
     email: str = Form(""), phone: str = Form(""), address: str = Form(""), notes: str = Form(""),
+    restriction: str = Form(""), restriction_note: str = Form(""),
 ):
-    """The donor's details. The Campfire customer link is changed on the donor's page."""
-    if kind not in DONOR_KINDS or not name.strip():
+    """The donor's details. The Campfire customer link is changed on the donor's page.
+    A changed restriction applies to new gifts and pledges; older ones keep theirs."""
+    if kind not in DONOR_KINDS or not name.strip() or (restriction and restriction not in restrictions.CHOICES):
         return render(request, "donor_form.html", status_code=400, nav="donors",
                       donor={"id": donor_id, "name": name, "kind": kind, "email": email, "phone": phone,
-                             "address": address, "notes": notes},
+                             "address": address, "notes": notes, "restriction": restriction,
+                             "restriction_note": restriction_note},
                       customer_choice="", cf_connected=False, cf_customers=[], cf_synced=None,
                       error="A donor needs a name and a type.")
     with db(request) as conn:
-        conn.execute("""UPDATE donor SET kind = %s, name = %s, email = %s, phone = %s, address = %s, notes = %s
+        conn.execute("""UPDATE donor SET kind = %s, name = %s, email = %s, phone = %s, address = %s, notes = %s,
+                               restriction = %s, restriction_note = %s
                         WHERE id = %s""", (kind, name.strip(), email.strip() or None, phone.strip() or None,
-                                           address.strip() or None, notes.strip() or None, donor_id))
+                                           address.strip() or None, notes.strip() or None, restriction or None,
+                                           restriction_note.strip() or None, donor_id))
         err = sync_customer(conn, donor_id)
     if err:
         return RedirectResponse(f"/donors/{donor_id}?cf_error={quote(err)}", status_code=303)
@@ -836,7 +845,7 @@ def alloc_choices(conn) -> list[dict]:
 
 def gift_form_lists(conn) -> dict:
     return {
-        "donors": rows(conn, "SELECT id, name FROM donor ORDER BY name"),
+        "donors": rows(conn, "SELECT id, name, restriction, restriction_note FROM donor ORDER BY name"),
         "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
         "pools": rows(conn, "SELECT id, name, unitized FROM pool ORDER BY name"),
         "mixes": {f: {p: format(v.normalize(), "f") for p, v in m.items()} for f, m in allocations.all_mixes(conn).items()},
@@ -885,7 +894,8 @@ async def gift_new_post(request: Request):
     form = await request.form()
     raw = dict(form)
     fields = {k: raw.get(k, "") for k in ("gift_date", "method", "reference", "stock_symbol",
-                                           "stock_shares", "memo", "pledge_id", "allocation_id", "total")}
+                                           "stock_shares", "memo", "pledge_id", "allocation_id", "total",
+                                           "restriction", "restriction_note")}
     try:
         donor_id = int(raw.get("donor_id", ""))
     except ValueError:
@@ -918,6 +928,7 @@ def gift_new(
     request: Request, raw: dict, donor_id: int, lines: list[tuple[str, str]],
     gift_date: str = "", method: str = "", reference: str = "", stock_symbol: str = "",
     stock_shares: str = "", memo: str = "", pledge_id: str = "", allocation_id: str = "", total: str = "",
+    restriction: str = "", restriction_note: str = "",
 ):
     form = {k: v for k, v in locals().items() if k not in ("request", "raw", "lines")}
     form["lines"] = [{"fund_id": int(f) if f.isdigit() else None, "amount": a} for f, a in lines] or [{}]
@@ -945,6 +956,14 @@ def gift_new(
                                  "Untick its own allocation, or record the funds as separate gifts.")
         with db(request) as conn:
             mixes = allocations.all_mixes(conn)
+            own = {f: restrictions.fund_class(conn, f) for f, _ in parsed}
+            if pledge:  # a payment keeps its pledge's restriction
+                pledged = {x["fund_id"]: x["restriction"] for x in pledge_split.funds(conn, pledge)}
+                classes = {f: pledged.get(f, own[f]) for f in own}
+                r_note = one(conn, "SELECT restriction_note FROM pledge WHERE id = %s", (pledge,))["restriction_note"]
+            else:
+                chosen, r_note = restrictions.for_new(conn, donor_id, restriction, restriction_note)
+                classes = {f: restrictions.resolve(chosen, own[f]) for f in own}
             if custom:
                 custom_mix = allocations.parse_mix(raw, [p["id"] for p in rows(conn, "SELECT id FROM pool")])
             for fund_id, _ in parsed:
@@ -967,10 +986,12 @@ def gift_new(
         for fund_id, value in parsed:
             gift_id = conn.execute("""
                 INSERT INTO gift (donor_id, fund_id, pledge_id, gift_date, amount, method, reference,
-                                  stock_symbol, stock_shares, memo, donation_id, allocation_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+                                  stock_symbol, stock_shares, memo, donation_id, allocation_id,
+                                  restriction, restriction_note)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
             """, (donor_id, fund_id, pledge, when, value, method, reference.strip() or None,
-                  stock_symbol.strip().upper() or None, shares, memo.strip() or None, donation_id, alloc)).fetchone()[0]
+                  stock_symbol.strip().upper() or None, shares, memo.strip() or None, donation_id, alloc,
+                  classes[fund_id], r_note)).fetchone()[0]
             if donation_id is None:
                 donation_id = gift_id
                 conn.execute("UPDATE gift SET donation_id = id, receipt_number = %s WHERE id = %s",
@@ -991,7 +1012,8 @@ def connected_tenant_entity(conn):
 
 @staff.get("/gifts/{gift_id}/receipt", response_class=HTMLResponse)
 def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, posted: int = 0,
-                 invest_error: str | None = None, invested: int = 0):
+                 invest_error: str | None = None, invested: int = 0,
+                 restrict_error: str | None = None, reclassed: int = 0):
     with db(request) as conn:
         lead = one(conn, "SELECT donation_id FROM gift WHERE id = %s", (gift_id,))
         donation_id = lead["donation_id"] or gift_id
@@ -1008,10 +1030,57 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
         transfer = gift_journals.build_transfer(conn, donation_id)
         transfer_why = gift_journals.transfer_blocker(lines, entry)
         tenant, _ = connected_tenant_entity(conn)
+        reclass = [{"gift": l, "blocked": restrictions.reclass_blocker(conn, l),
+                    "entry": restrictions.build_reclass(conn, l, date.today())}
+                   for l in lines if restrictions.pending(l)]
+        ids = [l["id"] for l in lines]
+        changes = rows(conn, """SELECT c.*, f.number || ' ' || f.name AS fund FROM gift_restriction_change c
+                                JOIN gift g ON g.id = c.gift_id JOIN fund f ON f.id = g.fund_id
+                                WHERE c.gift_id = ANY(%s) ORDER BY c.id DESC""", (ids,))
+        reclasses = rows(conn, """SELECT r.*, f.number || ' ' || f.name AS fund FROM gift_reclass r
+                                  JOIN gift g ON g.id = r.gift_id JOIN fund f ON f.id = g.fund_id
+                                  WHERE r.gift_id = ANY(%s) AND r.status = 'posted' ORDER BY r.id DESC""", (ids,))
     return render(request, "receipt.html", nav="gifts", gift=gift, lines=lines, letterhead=head,
                   entry=entry, blocked=why, connected=tenant is not None, post_error=post_error, posted=posted,
                   transfer=transfer, transfer_blocked=transfer_why, invest_error=invest_error, invested=invested,
-                  today=date.today())
+                  today=date.today(), reclass=reclass, changes=changes, reclasses=reclasses,
+                  restrict_error=restrict_error, reclassed=reclassed)
+
+
+@staff.post("/gifts/{gift_id}/restriction")
+def gift_restriction(request: Request, gift_id: int, restriction: str = Form(""), restriction_note: str = Form(""),
+                     reason: str = Form("")):
+    """Update one contribution's restriction. A posted gift then needs a reclassifying entry."""
+    try:
+        with db(request) as conn:
+            one(conn, "SELECT id FROM gift WHERE id = %s", (gift_id,))
+            restrictions.change_gift(conn, gift_id, restriction, restriction_note, reason)
+    except ValueError as exc:
+        return gift_receipt(request, gift_id, restrict_error=str(exc))
+    return RedirectResponse(f"/gifts/{gift_id}/receipt#restriction", status_code=303)
+
+
+@staff.post("/gifts/{gift_id}/reclass")
+def gift_reclass(request: Request, gift_id: int, entry_date: str = Form("")):
+    """Post the entry that moves a posted gift into its updated net asset class."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    with db(request) as conn:
+        donation_id = one(conn, "SELECT donation_id FROM gift WHERE id = %s", (gift_id,))["donation_id"] or gift_id
+        gift = next(g for g in gift_journals.donation_rows(conn, donation_id) if g["id"] == gift_id)
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return gift_receipt(request, gift_id, restrict_error="Connect a Campfire workspace first.")
+        client = campfire_client(tenant)
+        try:
+            when = parse_date(entry_date, "Entry date")
+            e = restrictions.post_reclass(conn, client, gift, coa.fetch_all(client), entity, when)
+        except (ValueError, journals.JournalError, coa.CoaError, oauth.OAuthError) as exc:
+            return gift_receipt(request, gift_id, restrict_error=str(exc))
+    if e.status != "posted":
+        return gift_receipt(request, gift_id, restrict_error=e.error or "Posting started; check Campfire before trying again.")
+    return RedirectResponse(f"/gifts/{gift_id}/receipt?reclassed=1#restriction", status_code=303)
 
 
 @staff.post("/gifts/{gift_id}/post")
@@ -1067,7 +1136,7 @@ async def gift_invest(request: Request, gift_id: int):
 
 def pledge_form_lists(conn) -> dict:
     return {
-        "donors": rows(conn, "SELECT id, name FROM donor ORDER BY name"),
+        "donors": rows(conn, "SELECT id, name, restriction, restriction_note FROM donor ORDER BY name"),
         "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number"),
         "pools": rows(conn, "SELECT id, name, unitized FROM pool ORDER BY name"),
         "mixes": {f: {p: format(v.normalize(), "f") for p, v in m.items()} for f, m in allocations.all_mixes(conn).items()},
@@ -1149,7 +1218,7 @@ def pledge_split_choice(conn, raw: dict) -> tuple[list[tuple[int, Decimal]], int
 
 def pledge_new(request: Request, raw: dict):
     keys = ("donor_id", "fund_id", "allocation_id", "pledge_date", "total_amount", "installments", "frequency",
-            "first_due", "discount_rate", "rate_note")
+            "first_due", "discount_rate", "rate_note", "restriction", "restriction_note")
     form = {k: str(raw.get(k, "") or "") for k in keys}
     for k in ("donor_id", "fund_id"):
         form[k] = int(form[k]) if form[k].isdigit() else None
@@ -1195,6 +1264,8 @@ def pledge_new(request: Request, raw: dict):
         sched = pledge_math.schedule(total, installments, form["frequency"], first, made, rate)
         with db(request) as conn:
             pcts, alloc_id, mix = pledge_split_choice(conn, raw)
+            chosen, r_note = restrictions.for_new(conn, form["donor_id"], form["restriction"], form["restriction_note"])
+            classes = {f: restrictions.resolve(chosen, restrictions.fund_class(conn, f)) for f, _ in pcts}
             names = {f["id"]: f"{f['number']} {f['name']}" for f in rows(conn, "SELECT id, number, name FROM fund")}
     except ValueError as exc:
         with db(request) as conn:
@@ -1202,7 +1273,7 @@ def pledge_new(request: Request, raw: dict):
         return render(request, "pledge_form.html", status_code=400, nav="pledges", form=form,
                       preview=None, error=str(exc), **lists)
     pv = pledge_math.present_value(sched)
-    split = [{"fund": names[f], "pct": p, "amount": a}
+    split = [{"fund": names[f], "pct": p, "amount": a, "restriction": classes[f]}
              for (f, p), (_, a) in zip(pcts, fund_allocations.split(total, pcts))]
     if action != "save":
         with db(request) as conn:
@@ -1213,16 +1284,17 @@ def pledge_new(request: Request, raw: dict):
     with db(request) as conn:
         pledge_id = conn.execute("""
             INSERT INTO pledge (donor_id, fund_id, pledge_date, total_amount, installments, frequency,
-                                first_due, discount_rate, present_value, allocation_id, rate_source, rate_note)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+                                first_due, discount_rate, present_value, allocation_id, rate_source, rate_note,
+                                restriction_note)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """, (form["donor_id"], pcts[0][0], made, total, installments, form["frequency"], first, rate, pv,
-              alloc_id, source, form["rate_note"].strip() or None)).fetchone()[0]
+              alloc_id, source, form["rate_note"].strip() or None, r_note)).fetchone()[0]
         for r in sched:
             conn.execute(
                 "INSERT INTO pledge_installment (pledge_id, seq, due_date, amount) VALUES (%s, %s, %s, %s)",
                 (pledge_id, r.seq, r.due_date, r.amount),
             )
-        pledge_split.save(conn, pledge_id, pcts, mix)
+        pledge_split.save(conn, pledge_id, pcts, mix, classes)
     return RedirectResponse(f"/pledges/{pledge_id}", status_code=303)
 
 
@@ -1323,10 +1395,11 @@ def pledge_detail(request: Request, pledge_id: int):
         journal_blocked = pledge_journals.blocker(pledge_journals.load(conn, pledge_id))
         line_class = {}
         for f in split:
-            r = one(conn, """SELECT rt.tag_name, f.restriction FROM fund f
-                             LEFT JOIN restriction_tag rt ON rt.restriction = coalesce(%s, f.restriction)
-                             WHERE f.id = %s""", (pledge_journals.pledge_restriction(conn, f["fund_id"]), f["fund_id"]))
-            line_class[f["fund_id"]] = (r["tag_name"] or "") + (" until paid" if r["restriction"] == "board" else "")
+            tag = rows(conn, "SELECT tag_name FROM restriction_tag WHERE restriction = %s",
+                       (pledge_journals.pledge_restriction(f["restriction"]),))
+            line_class[f["fund_id"]] = ((tag[0]["tag_name"] or "") if tag else "") \
+                + (" until paid" if f["restriction"] == pledge_journals.UNRESTRICTED else "")
+        restriction_locked = restrictions.pledge_locked(conn, pledge_id)
         tenant_id, _ = connected_tenant_entity(conn)
         unwound = rows(conn, "SELECT coalesce(sum(amount), 0) AS s FROM pledge_unwind_line WHERE pledge_id = %s",
                        (pledge_id,))[0]["s"]
@@ -1335,7 +1408,7 @@ def pledge_detail(request: Request, pledge_id: int):
         alloc_name = one(conn, "SELECT name FROM fund_allocation WHERE id = %s", (pledge["allocation_id"],))["name"] \
             if pledge["allocation_id"] else None
     paid = sum((g["amount"] for g in payments), Decimal(0))
-    return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, schedule=sched, line_class=line_class,
+    return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, restriction_locked=restriction_locked, schedule=sched, line_class=line_class,
                   time_restricted=any(v.endswith("until paid") for v in line_class.values()),
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
                   contract_blocker=contract_blocker, split=split, old_contracts=old_contracts,
@@ -1343,6 +1416,18 @@ def pledge_detail(request: Request, pledge_id: int):
                   journal=journal, journal_blocked=journal_blocked, connected=tenant_id is not None, unwound=unwound,
                   own_mix=[{"pool": pool_names[k], "pct": v} for k, v in own_mix.items()],
                   cf_error=request.query_params.get("cf_error"), cf_note=request.query_params.get("cf_note"))
+
+
+@staff.post("/pledges/{pledge_id}/restriction")
+def pledge_restriction_save(request: Request, pledge_id: int, restriction: str = Form(""),
+                            restriction_note: str = Form("")):
+    try:
+        with db(request) as conn:
+            one(conn, "SELECT id FROM pledge WHERE id = %s", (pledge_id,))
+            restrictions.change_pledge(conn, pledge_id, restriction, restriction_note)
+    except ValueError as exc:
+        return RedirectResponse(f"/pledges/{pledge_id}?cf_error={quote(str(exc))}", status_code=303)
+    return RedirectResponse(f"/pledges/{pledge_id}", status_code=303)
 
 
 @staff.post("/pledges/{pledge_id}/post")
@@ -1450,7 +1535,7 @@ def pledge_link_contract(request: Request, pledge_id: int, contract: str = Form(
 # ---------- allocation records ----------
 
 def allocation_form_lists(conn) -> dict:
-    return {"donors": rows(conn, "SELECT id, name FROM donor ORDER BY name"),
+    return {"donors": rows(conn, "SELECT id, name, restriction, restriction_note FROM donor ORDER BY name"),
             "funds": rows(conn, "SELECT id, number, name FROM fund ORDER BY number")}
 
 

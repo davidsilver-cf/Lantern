@@ -14,6 +14,11 @@
     <label>Phone<input name="phone" value="{{ donor.phone or '' }}"></label>
   </div>
   <label>Mailing address <span class="hint">Printed on receipts</span><textarea name="address" rows="3">{{ donor.address or '' }}</textarea></label>
+  <div class="row">
+    <label>Restriction on their giving <span class="hint">New gifts and pledges take this. Ones already recorded keep theirs.</span>
+      <select name="restriction"><option value="">None: use each fund's own</option>{% for k, v in DONOR_RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if donor.restriction == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label>What it's for <span class="hint">In the donor's words, such as "Nursing scholarships only"</span><input name="restriction_note" value="{{ donor.restriction_note or '' }}"></label>
+  </div>
   <label>Notes<textarea name="notes" rows="2">{{ donor.notes or '' }}</textarea></label>
   {% if donor.id %}{% elif cf_connected %}<label>Campfire customer <span class="hint">Create one from this donor, or link one that already exists</span>
     <select name="customer">{{ cf.options(customer_choice) }}</select></label>

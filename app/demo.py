@@ -59,6 +59,16 @@ DONORS = [
     ("Eleanor Vance", "individual"), ("Samuel Kim", "individual"),
     ("Ruth & David Feldman", "household"), ("Grace Holloway", "individual"),
 ]
+# Donor restrictions (Dave, 2026-12-30): name -> [(from this date, restriction, what it's for)]. The last
+# one is on the donor record. A gift takes the one in force on its date, so a donor who changed
+# (the Ellisons) shows older gifts unchanged. Donors not listed take each fund's own.
+RESTRICTIONS = {
+    "Margaret & Thomas Ellison": [(date(2022, 1, 1), "temporary", "Nursing scholarships, first five years"),
+                                  (date(2025, 7, 1), "permanent", "Nursing scholarships, held in perpetuity")],
+    "The Reyes Family Foundation": [(date(2022, 1, 1), "permanent", "Corpus held in perpetuity")],
+    "Harold Whitcomb": [(date(2022, 1, 1), "temporary", "Library acquisitions")],
+    "Dr. Anita Patel": [(date(2022, 1, 1), "board", None)],
+}
 FOUNDING = [D("3000000"), D("2000000"), D("750000"), D("500000"), D("1500000")]
 GIFT_SIZES = [1000, 2500, 5000, 10000, 25000, 50000, 100000]
 
@@ -115,6 +125,26 @@ def _funds(conn, pool_id: int) -> list[dict]:
     if len(funds) < FUND_COUNT:
         raise DemoError(f"Demo data needs {FUND_COUNT} funds.")
     return funds
+
+
+def set_restrictions(conn) -> None:
+    """Put the demo restrictions on the demo donors and their gifts."""
+    for name, steps in RESTRICTIONS.items():
+        conn.execute("UPDATE donor SET restriction = %s, restriction_note = %s WHERE demo AND name = %s",
+                     (steps[-1][1], steps[-1][2], name))
+        for start, restriction, note in steps:
+            conn.execute("""UPDATE gift g SET restriction = %s, restriction_note = %s FROM donor d
+                            WHERE d.id = g.donor_id AND g.demo AND d.demo AND d.name = %s AND g.gift_date >= %s""",
+                         (restriction, note, name, start))
+    conn.execute("UPDATE gift g SET restriction = f.restriction FROM fund f "
+                 "WHERE f.id = g.fund_id AND g.demo AND g.restriction IS NULL")
+    conn.execute("INSERT INTO app_setting (key, value) VALUES ('demo_restrictions', 'set') ON CONFLICT (key) DO NOTHING")
+
+
+def backfill_restrictions(conn) -> None:
+    """Once: demo data loaded before restrictions existed gets them too."""
+    if status(conn)["loaded"] and not _rows(conn, "SELECT 1 FROM app_setting WHERE key = 'demo_restrictions'"):
+        set_restrictions(conn)
 
 
 def _at(d: date) -> datetime:
@@ -216,6 +246,7 @@ def load(conn, today: date | None = None) -> dict:
         staff.save_valuation(conn, pid, end, "monthly", mv, result,
                              f"Demo: VSMGX total return {RETURNS[y][m - 1]:+.2f}%", demo=True)
         value = mv
+    set_restrictions(conn)
     return {"funds": [f'{f["number"]} {f["name"]}' for f in funds], "months": len(span),
             "value": value, **totals}
 
@@ -240,6 +271,7 @@ def clear(conn) -> dict:
     conn.execute("""DELETE FROM donor d WHERE d.demo
                     AND NOT EXISTS (SELECT 1 FROM gift g WHERE g.donor_id = d.id)
                     AND NOT EXISTS (SELECT 1 FROM pledge p WHERE p.donor_id = d.id)""")
+    conn.execute("DELETE FROM app_setting WHERE key = 'demo_restrictions'")
     saved = _rows(conn, "SELECT value FROM app_setting WHERE key = 'demo_pool_backup'")
     if saved:
         info = json.loads(saved[0]["value"])

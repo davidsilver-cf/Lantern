@@ -19,9 +19,11 @@ never posts the payments.
 Every line carries the donor's Campfire customer, the fund, restriction and Contribution
 activity tags. No pool tag: the money isn't in a pool until it is paid and invested.
 
-Time restriction (Dave, 2026-12-27): a pledge to a fund without donor restrictions can't be
+A pledge carries its donor's restriction, or each fund's own (app/restrictions.py).
+
+Time restriction (Dave, 2026-12-27): a pledge without donor restrictions can't be
 spent until it is paid, so its revenue, discount and unwind are tagged "With Donor
-Restrictions - Temporary". A pledge to a restricted fund keeps the fund's own tag. As each
+Restrictions - Temporary". A restricted pledge keeps its own tag. As each
 payment is recorded, a monthly release entry moves it to "Without Donor Restrictions":
 
     payment         Dr Released from restriction  (tag: temporary)   per fund
@@ -95,18 +97,18 @@ def blocker(p: dict) -> str | None:
     return None
 
 
-UNRESTRICTED = "board"  # the fund restriction tagged "Without Donor Restrictions"
+UNRESTRICTED = "board"  # the restriction tagged "Without Donor Restrictions"
 
 
-def pledge_restriction(conn, fund_id: int) -> str | None:
-    """The net asset class a pledge's revenue goes in for this fund: time-restricted for a fund
-    without donor restrictions, otherwise None (the fund's own)."""
-    row = conn.execute("SELECT restriction FROM fund WHERE id = %s", (fund_id,)).fetchone()
-    return "temporary" if row and row[0] == UNRESTRICTED else None
+def pledge_restriction(restriction: str) -> str:
+    """The net asset class a pledge's revenue goes in: time-restricted until paid when the pledge
+    has no donor restriction, otherwise the pledge's own."""
+    return "temporary" if restriction == UNRESTRICTED else restriction
 
 
-def pledge_tags(conn, fund_id: int, extra: list[int]) -> list[int]:
-    return line_tags(conn, fund_id, with_pool=False, restriction=pledge_restriction(conn, fund_id)) + extra
+def pledge_tags(conn, fund: dict, extra: list[int]) -> list[int]:
+    """fund is a pledge_split.funds() row."""
+    return line_tags(conn, fund["fund_id"], with_pool=False, restriction=pledge_restriction(fund["restriction"])) + extra
 
 
 def _act(conn) -> tuple[str, int | None]:
@@ -135,7 +137,7 @@ def build_entry(conn, pledge_id: int) -> Entry:
     def add(f, role, debit, credit):
         a = roles[role]
         e.lines.append(Line(f["fund_id"], f["fund"], role, a["number"] or "", a["name"] or "", debit, credit,
-                            pledge_tags(conn, f["fund_id"], tags_extra)))
+                            pledge_tags(conn, f, tags_extra)))
 
     for f in p["funds"]:
         d = discs.get(f["fund_id"], Decimal(0))
@@ -222,7 +224,7 @@ def build_unwind(conn, through: date) -> tuple[Entry, list[int], list[dict]]:
                       "amount": amount})
         for fund_id, a in fund_allocations.split(amount, [(f["fund_id"], f["pct"]) for f in p["funds"]]):
             fund = next(f for f in p["funds"] if f["fund_id"] == fund_id)
-            tags = pledge_tags(conn, fund_id, tags_extra)
+            tags = pledge_tags(conn, fund, tags_extra)
             for role, dr, cr in (("pledge_discount", a, Decimal(0)), ("contributions", Decimal(0), a)):
                 acct = roles[role]
                 e.lines.append(Line(fund_id, fund["fund"], role, acct["number"] or "", acct["name"] or "", dr, cr, tags))
@@ -277,7 +279,7 @@ def history(conn) -> list[dict]:
 # ---------- releasing paid pledges from time restriction ----------
 
 def build_release(conn, through: date) -> tuple[Entry, list[int], list[dict]]:
-    """One entry releasing every recorded payment, up to `through`, on a posted pledge to a fund
+    """One entry releasing every recorded payment, up to `through`, on a posted pledge
     without donor restrictions that hasn't been released yet. Returns the entry, each line's
     Campfire customer and the payments."""
     act_name, act_tag = _act(conn)
@@ -291,7 +293,8 @@ def build_release(conn, through: date) -> tuple[Entry, list[int], list[dict]]:
                d.name AS donor, d.campfire_customer_id
         FROM gift g JOIN pledge p ON p.id = g.pledge_id JOIN pledge_journal j ON j.pledge_id = p.id
         JOIN fund f ON f.id = g.fund_id JOIN donor d ON d.id = p.donor_id
-        WHERE j.status = 'posted' AND f.restriction = %s AND g.gift_date <= %s AND g.amount > 0
+        LEFT JOIN pledge_fund pf ON pf.pledge_id = p.id AND pf.fund_id = g.fund_id
+        WHERE j.status = 'posted' AND coalesce(pf.restriction, g.restriction, f.restriction) = %s AND g.gift_date <= %s AND g.amount > 0
           AND NOT EXISTS (SELECT 1 FROM pledge_release_line r WHERE r.gift_id = g.id)
         ORDER BY g.gift_date, g.id
     """, (UNRESTRICTED, through))
@@ -325,7 +328,7 @@ def post_release(conn, client: CampfireClient, through: date, campfire_accounts:
         raise NotPostable(why)
     e, customers, parts = build_release(conn, through)
     if not e.lines:
-        raise NotPostable("No pledge payment to a fund without donor restrictions is waiting to be released.")
+        raise NotPostable("No payment on a pledge without donor restrictions is waiting to be released.")
     ids = resolve_accounts(campfire_accounts, [e])
     release_id = conn.execute("INSERT INTO pledge_release (through_date) VALUES (%s) ON CONFLICT DO NOTHING "
                               "RETURNING id", (through,)).fetchone()

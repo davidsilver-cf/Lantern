@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg_pool import ConnectionPool
 
-from . import cfctx, oauth, seed, staff
+from . import cfctx, demo, oauth, seed, staff
 from .campfire import CampfireClient
 from .config import WHOAMI_PATH, load_settings
 from .crypto import TokenCipher
@@ -44,6 +44,7 @@ async def lifespan(app: FastAPI):
     with pool.connection() as conn:
         conn.execute(SCHEMA)
         seed.seed(conn)
+        demo.backfill_restrictions(conn)
     app.state.settings = settings
     app.state.pool = pool
     app.state.cipher = TokenCipher(settings.token_key)

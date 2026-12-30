@@ -1,0 +1,20 @@
+{# The restriction fields on the gift and pledge forms. form: the values typed; what: "gift" or "pledge". #}
+{% macro fields(form, donors, what) %}<fieldset class="policy" id="restriction-box">
+    <legend>Donor restriction</legend>
+    <div class="row">
+      <label>Restriction <span class="hint" id="restriction-hint"></span>
+        <select name="restriction"><option value="">Use the donor's</option>{% for k, v in DONOR_RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if form.restriction == k }}>{{ v }}</option>{% endfor %}<option value="fund" {{ 'selected' if form.restriction == 'fund' }}>Each fund's own</option></select></label>
+      <label>What it's for <span class="hint">Left blank, the donor's wording is used</span><input name="restriction_note" value="{{ form.restriction_note or '' }}"></label>
+    </div>
+    <p class="hint" style="margin:6px 0 0">The {{ what }} keeps this restriction even if the donor's changes later.</p>
+  </fieldset>
+  <script>(() => {
+    const donors = {{ donors|tojson }}, labels = {{ DONOR_RESTRICTIONS|tojson }}, box = document.getElementById("restriction-box");
+    const sel = box.querySelector("select"), note = box.querySelector("input"), hint = document.getElementById("restriction-hint"),
+          donor = document.querySelector("[name=donor_id]");
+    const show = () => { const pledge = document.querySelector("[name=pledge_id]"), paying = !!(pledge && pledge.value), d = donors.find(x => x.id === +donor.value) || {};
+      sel.disabled = note.disabled = paying;
+      hint.textContent = paying ? "A payment keeps its pledge's restriction" : d.restriction ? "Donor's: " + labels[d.restriction] : "Donor has none, so each fund's own applies";
+      note.placeholder = !paying && !sel.value && d.restriction_note || ""; };
+    document.addEventListener("change", show); document.addEventListener("DOMContentLoaded", show);
+  })();</script>{% endmacro %}
