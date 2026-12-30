@@ -69,6 +69,12 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 .btn { display: inline-block; background: var(--btn); color: var(--btn-ink); border: 0; border-radius: 6px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; }
 .btn:hover { text-decoration: none; filter: brightness(1.05); }
 .btn.ghost { background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
+/* static/busy.js: a clicked button while its request runs */
+.busy { cursor: progress; }
+.btn.busy { opacity: .75; }
+.busy::before { content: ""; display: inline-block; width: .8em; height: .8em; margin-right: .5em; vertical-align: -.08em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: busy-spin .8s linear infinite; }
+@keyframes busy-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .busy::before { animation-duration: 4s; } }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 18px; }
 .grid { display: grid; gap: 14px; }
 .cols-4 { grid-template-columns: repeat(4, 1fr); }

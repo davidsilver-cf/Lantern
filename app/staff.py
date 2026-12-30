@@ -779,6 +779,10 @@ def donor_customer(request: Request, donor_id: int, customer: str = Form(""), ac
         if choice is None:
             return RedirectResponse(f"/donors/{donor_id}?cf_error={quote('Pick a customer to link.')}",
                                     status_code=303)
+        if choice == "new" and one(conn, "SELECT campfire_customer_id FROM donor WHERE id = %s FOR UPDATE",
+                                   (donor_id,))["campfire_customer_id"]:
+            # A second click waited for the first, which has already created the customer.
+            return RedirectResponse(f"/donors/{donor_id}", status_code=303)
         err = apply_customer_choice(conn, donor_id, choice)
     if err:
         return RedirectResponse(f"/donors/{donor_id}?cf_error={quote(err)}", status_code=303)
@@ -2596,6 +2600,8 @@ def accounts_push(request: Request):
                 "Lantern's Campfire connection can't create accounts yet. In Campfire, add the Accounts "
                 "write permission to the Lantern app (and promote the draft), then log in with Campfire "
                 "or reconnect so Lantern gets it."))
+        # A second click waits for the first, then finds the accounts already there.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('lantern-accounts-push'))")
         try:
             pushed = coa.push(conn, campfire_client(found[0]["tenant_id"]))
         except (coa.CoaError, oauth.OAuthError) as exc:
