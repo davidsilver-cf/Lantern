@@ -19,7 +19,8 @@ donor numbers already count the gift from its gift date, invested or not.
 The debit is one line per fund (a stock gift: one per pool slice, since the shares
 are already an investment). The credit is one line per pool slice of each fund, so
 contribution revenue carries its pool tag. Every line carries the donor's Campfire
-customer (the line's vendor), the fund, restriction and Contribution activity tags.
+customer (the line's vendor), the fund, restriction and Contribution activity tags. The
+restriction is the gift's own (app/restrictions.py), which can differ from the fund's.
 """
 
 from __future__ import annotations
@@ -41,11 +42,18 @@ class NotPostable(JournalError):
 def donation_rows(conn, donation_id: int) -> list[dict]:
     from .staff import rows  # staff imports this module
 
-    return rows(conn, """
-        SELECT g.*, d.name AS donor, d.campfire_customer_id, f.number || ' ' || f.name AS fund
+    found = rows(conn, """
+        SELECT g.*, d.name AS donor, d.campfire_customer_id, f.number || ' ' || f.name AS fund,
+               f.restriction AS fund_restriction,
+               -- the class Campfire has the gift in now, or NULL if it isn't posted
+               coalesce((SELECT r.to_restriction FROM gift_reclass r WHERE r.gift_id = g.id AND r.status = 'posted'
+                         ORDER BY r.id DESC LIMIT 1), g.posted_restriction) AS booked
         FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
         WHERE coalesce(g.donation_id, g.id) = %s ORDER BY g.id
     """, (donation_id,))
+    for g in found:
+        g["restriction"] = g["restriction"] or g["fund_restriction"]
+    return found
 
 
 def blocker(gifts: list[dict]) -> str | None:
@@ -81,7 +89,10 @@ def build_entry(conn, donation_id: int) -> Entry:
     def add(g, role, debit, credit, tags):
         acct = roles[role]
         e.lines.append(Line(g["fund_id"], g["fund"], role, acct["number"] or "", acct["name"] or "",
-                            debit, credit, tags))
+                            debit, credit, tags, cls(g)))
+
+    def cls(g):  # once posted, the class it was posted with
+        return g["posted_restriction"] or g["restriction"]
 
     for g in gifts:
         slices = rows(conn, "SELECT pool_id, amount FROM gift_pool WHERE gift_id = %s ORDER BY amount DESC, pool_id",
@@ -90,12 +101,12 @@ def build_entry(conn, donation_id: int) -> Entry:
         if g["method"] == "stock":
             for s in slices:
                 add(g, "investments", Decimal(s["amount"]).quantize(CENT), Decimal(0),
-                    line_tags(conn, g["fund_id"], s["pool_id"]) + act_tags)
+                    line_tags(conn, g["fund_id"], s["pool_id"], restriction=cls(g)) + act_tags)
         else:
-            add(g, "suspense", amount, Decimal(0), line_tags(conn, g["fund_id"], with_pool=False) + act_tags)
+            add(g, "suspense", amount, Decimal(0), line_tags(conn, g["fund_id"], with_pool=False, restriction=cls(g)) + act_tags)
         for s in slices:
             add(g, "contributions", Decimal(0), Decimal(s["amount"]).quantize(CENT),
-                line_tags(conn, g["fund_id"], s["pool_id"]) + act_tags)
+                line_tags(conn, g["fund_id"], s["pool_id"], restriction=cls(g)) + act_tags)
 
     posted = rows(conn, "SELECT * FROM gift_journal WHERE donation_id = %s", (donation_id,))
     if posted:
@@ -153,6 +164,8 @@ def post(conn, client: CampfireClient, donation_id: int, campfire_accounts: list
         conn.execute("UPDATE gift_journal SET status = 'posted', campfire_je_id = %s, posted_at = now() "
                      "WHERE donation_id = %s", (e.campfire_je_id, donation_id))
         conn.execute("UPDATE gift SET campfire_je_id = %s WHERE coalesce(donation_id, id) = %s", (e.campfire_je_id, donation_id))
+        for g in gifts:
+            conn.execute("UPDATE gift SET posted_restriction = %s WHERE id = %s", (g["restriction"], g["id"]))
     else:
         e.status, e.error = "failed", f"Campfire returned {resp.status_code}: {resp.text[:300]}"
         # A refused entry was not created, so it can be tried again.
@@ -199,9 +212,9 @@ def build_transfer(conn, donation_id: int, invested_on: date | None = None) -> E
                       (g["id"],)) or [{"pool_id": None, "amount": g["amount"]}]
         for s in slices:
             add(g, "investments", Decimal(s["amount"]).quantize(CENT), Decimal(0),
-                line_tags(conn, g["fund_id"], s["pool_id"]) + act_tags)
+                line_tags(conn, g["fund_id"], s["pool_id"], restriction=g["booked"] or g["restriction"]) + act_tags)
         add(g, "suspense", Decimal(0), Decimal(g["amount"]).quantize(CENT),
-            line_tags(conn, g["fund_id"], with_pool=False) + act_tags)
+            line_tags(conn, g["fund_id"], with_pool=False, restriction=g["booked"] or g["restriction"]) + act_tags)
     if done:
         e.status, e.campfire_je_id, e.error = done[0]["status"], done[0]["campfire_je_id"], done[0]["error"]
     return e
@@ -218,6 +231,9 @@ def post_transfer(conn, client: CampfireClient, donation_id: int, campfire_accou
     e = build_transfer(conn, donation_id, invested_on)
     if e.status is not None:
         return e
+    if conn.execute("SELECT 1 FROM gift_reclass WHERE status = 'posting' AND gift_id = ANY(%s)",
+                    ([g["id"] for g in gifts],)).fetchone():
+        raise NotPostable("A restriction change on this gift is still posting; check Campfire first.")
     ids = resolve_accounts(campfire_accounts, [e])
     claimed = conn.execute("INSERT INTO gift_transfer (donation_id, invested_on) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                            (donation_id, invested_on)).rowcount

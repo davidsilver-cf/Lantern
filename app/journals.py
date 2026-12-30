@@ -55,6 +55,7 @@ class Line:
     debit: Decimal
     credit: Decimal
     tags: list[int]
+    restriction: str | None = None  # the net asset class, where a page shows it
 
 
 @dataclass

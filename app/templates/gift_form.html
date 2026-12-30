@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "base.html" %}{% import "_restriction.html" as restriction with context %}
 {% block title %}Record a gift{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Record a gift</h1><div class="sub">The gift is saved in Lantern and a receipt is issued. Split it across funds if the donor asked; it stays one gift, one receipt and one Campfire journal.</div></div></div>
@@ -22,6 +22,7 @@
       <td><button type="button" class="linkish remove-line" {{ 'hidden' if loop.length == 1 }}>Remove</button></td></tr>{% endfor %}
     <tr class="total"><td><button type="button" class="linkish" id="add-line">Add another fund</button></td><td class="num" id="gift-total"></td><td></td></tr></table>
   </fieldset>
+  {{ restriction.fields(gift, donors, "gift") }}
   <div class="row">
     <label>Method<select name="method">{% for k, v in METHODS.items() %}<option value="{{ k }}" {{ 'selected' if gift.method == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label>Check or wire reference<input name="reference" value="{{ gift.reference or '' }}"></label>

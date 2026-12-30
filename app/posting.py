@@ -2,7 +2,7 @@
 
 Every line for a fund carries three tags: the fund (Endowment Fund group),
 the investment pool the line is about (Investment Pool group; a fund can be in several) and its net asset class
-(Restriction group, from the fund's restriction). The journal builder uses
+(Restriction group: the gift's or pledge's own, otherwise the fund's). The journal builder uses
 line_tags() for each fund line.
 """
 

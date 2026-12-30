@@ -537,3 +537,41 @@ CREATE TABLE IF NOT EXISTS pledge_contract_retired (
     retired_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (pledge_id, campfire_contract_id)
 );
+
+-- Donor restrictions (Dave, 2026-12-30). The donor record holds the restriction on what they
+-- give (NULL = each fund's own). Every gift and pledge copies the class it falls in when it is
+-- recorded and keeps it: changing the donor or the fund later leaves older gifts unchanged.
+ALTER TABLE donor ADD COLUMN IF NOT EXISTS restriction TEXT;             -- permanent | temporary | board
+ALTER TABLE donor ADD COLUMN IF NOT EXISTS restriction_note TEXT;        -- what the donor asked for
+ALTER TABLE gift ADD COLUMN IF NOT EXISTS restriction TEXT;
+ALTER TABLE gift ADD COLUMN IF NOT EXISTS restriction_note TEXT;
+ALTER TABLE gift ADD COLUMN IF NOT EXISTS posted_restriction TEXT;       -- the class its gift journal was tagged with
+ALTER TABLE pledge ADD COLUMN IF NOT EXISTS restriction_note TEXT;
+ALTER TABLE pledge_fund ADD COLUMN IF NOT EXISTS restriction TEXT;
+UPDATE pledge_fund pf SET restriction = f.restriction FROM fund f WHERE f.id = pf.fund_id AND pf.restriction IS NULL;
+UPDATE gift g SET restriction = f.restriction FROM fund f WHERE f.id = g.fund_id AND g.restriction IS NULL;
+UPDATE gift g SET posted_restriction = f.restriction FROM fund f, gift_journal j
+    WHERE f.id = g.fund_id AND j.donation_id = coalesce(g.donation_id, g.id) AND j.status = 'posted'
+      AND g.posted_restriction IS NULL;
+
+-- Every change staff make to one gift's restriction, with the reason.
+CREATE TABLE IF NOT EXISTS gift_restriction_change (
+    id                SERIAL PRIMARY KEY,
+    gift_id           INTEGER NOT NULL REFERENCES gift(id) ON DELETE CASCADE,
+    from_restriction  TEXT NOT NULL,
+    to_restriction    TEXT NOT NULL,
+    reason            TEXT NOT NULL,
+    changed_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The Campfire entry that moves a posted gift between net asset classes; its first journal is never edited.
+CREATE TABLE IF NOT EXISTS gift_reclass (
+    id                SERIAL PRIMARY KEY,
+    gift_id           INTEGER NOT NULL REFERENCES gift(id) ON DELETE CASCADE,
+    from_restriction  TEXT NOT NULL,
+    to_restriction    TEXT NOT NULL,
+    entry_date        DATE NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'posting',
+    campfire_je_id    BIGINT,
+    posted_at         TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS gift_reclass_one_posting ON gift_reclass (gift_id) WHERE status = 'posting';
