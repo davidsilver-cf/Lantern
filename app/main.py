@@ -20,7 +20,7 @@ import hmac
 from html import escape
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi.concurrency import run_in_threadpool
@@ -105,6 +105,16 @@ def favicon() -> FileResponse:
 @app.exception_handler(staff.NeedsLogin)
 def needs_login(request: Request, exc: staff.NeedsLogin) -> RedirectResponse:
     return RedirectResponse("/login", status_code=303)
+
+
+@app.exception_handler(httpx.TransportError)
+def campfire_unreachable(request: Request, exc: httpx.TransportError) -> HTMLResponse:
+    """Campfire timed out or dropped the connection. Say so, and whether the request may have gone through."""
+    sent = request.method == "POST" and not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
+    came_from = urlsplit(request.headers.get("referer", ""))
+    back = came_from.path if came_from.netloc == request.url.netloc and came_from.path.startswith("/") \
+        and not came_from.path.startswith("//") else "/"
+    return staff.render(request, "campfire_down.html", status_code=502, sent=sent, back=back, nav=None)
 
 
 def require_admin(

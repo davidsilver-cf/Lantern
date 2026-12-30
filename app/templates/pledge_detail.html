@@ -3,8 +3,8 @@
 {% block body %}
 <div class="head"><div><h1>Pledge from {{ pledge.donor }}</h1><div class="sub">{% if split|length > 1 %}Split across {{ split|length }} funds{% else %}{{ pledge.fund }}{% endif %} · made {{ pledge.pledge_date }}</div></div>
   <a class="btn" href="/gifts/new?pledge_id={{ pledge.id }}">Record a payment</a></div>
-{% if cf_error %}<p class="error" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
-{% if cf_note %}<p class="muted" style="margin:0 0 14px">{{ cf_note }}</p>{% endif %}
+{% if cf_error %}<p class="error" role="alert" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
+{% if cf_note %}<p class="notice" role="status" style="margin:0 0 14px">{{ cf_note }}</p>{% endif %}
 <div class="grid cols-4" style="margin-bottom:18px">
   <div class="stat"><div class="label"><a class="drill" href="#schedule">Pledged</a></div><div class="value">{{ pledge.total_amount|money }}</div></div>
   <div class="stat"><div class="label">Present value</div><div class="value">{{ pledge.present_value|money }}</div><div class="note">at {{ pledge.discount_rate|pct }}{% if pledge.rate_source == 'table' %} from the rate table{% elif pledge.rate_note %} · {{ pledge.rate_note }}{% endif %}</div></div>
@@ -45,12 +45,15 @@
   <tr class="total"><td colspan="3">Total</td><td class="num">{{ journal.total|money }}</td><td class="num">{{ journal.total|money }}</td></tr></table></div>
 </div>
 <div class="panel" style="margin-top:18px"><h2>Campfire invoices</h2>
+{% if pledge.campfire_contract_id and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">Contract {{ pledge.campfire_contract_id }} in Campfire</span></p>
+{% elif pledge.campfire_contract_number and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">Linked to {{ pledge.campfire_contract_number }}</span></p>
+{% elif pledge.campfire_contract_error and not cf_error %}<p class="error" style="margin:0 0 14px">The last try didn't finish. {{ pledge.campfire_contract_error }}</p>{% endif %}
 {% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>
 {% else %}
 {% if old_contracts %}
 <div style="margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px">
 <form method="post" action="/pledges/{{ pledge.id }}/campfire-contract/combine" style="display:flex;gap:12px;align-items:center;margin:0">
-  <button class="btn" style="white-space:nowrap">Replace with one contract</button>
+  <button class="btn" style="white-space:nowrap" data-busy="Sending to Campfire…">Replace with one contract</button>
   <span class="muted">This pledge was sent as {{ old_contracts|length }} contract{{ "s" if old_contracts|length != 1 }}, one per fund (Campfire {{ old_contracts|join(", ") }}). Lantern reads the donor's invoices first and stops if any of them has billed. Otherwise it creates one contract with a line per fund, as Pending review; then delete the old ones in Campfire.</span>
 </form></div>
 {% elif not pledge.campfire_contract_id %}
@@ -85,7 +88,7 @@
 {% if contracts %}
 <form method="post" action="/pledges/{{ pledge.id }}/contract" style="display:inline;margin-left:8px">
   <label style="display:inline">Billed by
-  <select name="contract" style="width:auto;display:inline-block" onchange="this.form.submit()"><option value="">Pick the contract</option>
+  <select name="contract" style="width:auto;display:inline-block" onchange="this.form.requestSubmit()"><option value="">Pick the contract</option>
   {% for c in contracts %}<option value="{{ c.id }}" {% if pledge.campfire_contract_id == c.id %}selected{% endif %}>{{ c.label or ("Contract " ~ c.id) }} · {{ c.invoices }} invoice{{ "s" if c.invoices != 1 }} · {{ c.billed|money }}</option>{% endfor %}
   </select></label></form>
 {% elif not pledge.campfire_contract_id %}<p class="muted">No contract invoices read yet for this donor.</p>{% endif %}

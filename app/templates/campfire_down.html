@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Campfire didn't answer{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Campfire didn't answer</h1></div></div>
+<div class="panel">
+{% if sent %}<p class="error" style="margin:0 0 14px">Lantern can't tell whether this went through. Look in Campfire before you try again, so nothing is entered twice.</p>
+{% else %}<p class="error" style="margin:0 0 14px">Lantern couldn't reach Campfire. Try again in a minute.</p>{% endif %}
+<a class="btn ghost" href="{{ back }}">Go back</a></div>
+{% endblock %}

@@ -26,6 +26,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
+import httpx
+
 from . import fund_allocations, pledge_split
 from . import pledges as pledge_math
 from .campfire import CampfireClient
@@ -76,7 +78,8 @@ def blocker(p: dict) -> str | None:
     if old_contracts(p):
         return "This pledge was sent as one contract per fund. Replace them with one contract below."
     if p["campfire_contract_id"] or p["made"] or p.get("campfire_contract_number"):
-        return "This pledge already has its Campfire contract."
+        made = p.get("campfire_contract_number") or p["campfire_contract_id"] or next(iter(p["made"].values()))
+        return f"This pledge already has its Campfire contract, {made}."
     if p["demo"]:
         return "Sample pledges are never sent to Campfire."
     if not p["campfire_customer_id"]:
@@ -156,8 +159,17 @@ def _send(conn, client: CampfireClient, p: dict, entity_id: int) -> int:
     extra = [int(act[0]["campfire_tag_id"])] if act and act[0]["campfire_tag_id"] else []
     body = payload(p, amounts, entity_id, product_id, contract_tags(conn, p["funds"]), {f: fund_label(conn, f) for f in ids},
                    {f["fund_id"]: pledge_tags(conn, f, extra) for f in p["funds"]})
-    resp = client.post(CONTRACT_PATH, json=body)
-    if resp.status_code in (401, 403):
+    resp = None
+    try:
+        resp = client.post(CONTRACT_PATH, json=body)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        err = "Lantern couldn't reach Campfire, so the contract wasn't created. Try again in a minute."
+    except httpx.HTTPError:
+        err = ("Campfire didn't answer in time, so Lantern can't tell whether it created the contract. Before you try "
+               f"again, look in Campfire under Revenue for \"{body['name']}\".")
+    if resp is None:
+        pass
+    elif resp.status_code in (401, 403):
         needed = resp.headers.get("WWW-Authenticate", "")
         err = ("Campfire refused to create the contract (" + str(resp.status_code)
                + (f": {needed}" if needed else "") + "). Check the Lantern app in Campfire has Contracts "
@@ -180,8 +192,14 @@ def _remember(conn, pledge_id: int, fund_ids: list[int], cid: int) -> None:
                  (cid, pledge_id))
 
 
+def _lock(conn, pledge_id: int) -> None:
+    """One request at a time per pledge: a second click waits here, then sees the first one's contract."""
+    conn.execute("SELECT 1 FROM pledge WHERE id = %s FOR UPDATE", (pledge_id,))
+
+
 def create(conn, client: CampfireClient, pledge_id: int, entity_id: int) -> int:
     """Send the pledge's one contract and remember its id. Raises ContractError for staff."""
+    _lock(conn, pledge_id)
     p = load(conn, pledge_id)
     why = blocker(p)
     if why:
@@ -202,6 +220,7 @@ def combine(conn, client: CampfireClient, pledge_id: int, entity_id: int) -> tup
     """Replace a pledge's per-fund contracts with one contract. Refused once Campfire has invoiced
     any of them (read invoices first). Lantern doesn't delete the old contracts in Campfire;
     returns the new id and the old ones for staff to delete there."""
+    _lock(conn, pledge_id)
     p = load(conn, pledge_id)
     old = old_contracts(p)
     if not old:

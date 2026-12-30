@@ -6,7 +6,7 @@
   <dt>App credentials</dt><dd>{% if configured %}<span class="badge ok">Set</span>{% else %}<span class="badge warn">Not set</span> Register the app in Campfire under Settings › Apps, then add CAMPFIRE_CLIENT_ID and CAMPFIRE_CLIENT_SECRET in Render.{% endif %}</dd>
   <dt>Redirect URL</dt><dd><code>{{ callback }}</code></dd>
 </dl>
-{% if configured %}<p style="margin-top:14px"><a class="btn" href="/oauth/connect">Connect a Campfire workspace</a></p>{% endif %}
+{% if configured %}<p style="margin-top:14px"><a class="btn" href="/oauth/connect" data-busy="Opening Campfire…">Connect a Campfire workspace</a></p>{% endif %}
 </div>
 <div class="panel"><h2>Connected workspaces</h2>
 {% if connections %}<table><tr><th>Workspace</th><th>Connected</th><th>Last refreshed</th><th>Status</th></tr>

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -167,6 +169,54 @@ def test_per_fund_contracts_are_replaced_by_one_unless_billed(conn):
     assert conn.execute("SELECT campfire_contract_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0] == 4242
     with pytest.raises(pc.ContractError, match="already has one"):
         pc.combine(conn, client, pid, 66745)
+
+
+class BrokenClient:
+    def __init__(self, exc):
+        self.exc = exc
+
+    def post(self, path, json=None):
+        raise self.exc
+
+
+@needs_db
+@pytest.mark.parametrize("exc, says", [(httpx.ReadTimeout("slow"), "can't tell whether"),
+                                       (httpx.ConnectError("down"), "wasn't created")])
+def test_no_answer_from_campfire_is_explained_and_kept(conn, exc, says):
+    pid = make_pledge(conn)
+    with pytest.raises(pc.ContractError, match=says):
+        pc.create(conn, BrokenClient(exc), pid, 66745)
+    contract, error = conn.execute("SELECT campfire_contract_id, campfire_contract_error FROM pledge WHERE id = %s",
+                                   (pid,)).fetchone()
+    assert contract is None and says in error
+
+
+@needs_db
+def test_two_clicks_at_once_make_one_contract(conn):
+    """The second request waits for the first, then finds its contract."""
+    pid = make_pledge(conn)
+
+    class Slow(FakeClient):
+        def post(self, path, json=None):
+            time.sleep(0.5)
+            return super().post(path, json)
+
+    client, results = Slow(), []
+
+    def click():
+        with psycopg.connect(DB_URL, options="-csearch_path=pcon_test") as c:
+            try:
+                results.append(pc.create(c, client, pid, 66745))
+            except pc.ContractError as exc:
+                results.append(str(exc))
+
+    clicks = [threading.Thread(target=click) for _ in range(2)]
+    for t in clicks:
+        t.start()
+    for t in clicks:
+        t.join()
+    assert len(client.posts) == 1
+    assert sorted(results, key=str) == [4242, "This pledge already has its Campfire contract, 4242."]
 
 
 @needs_db
