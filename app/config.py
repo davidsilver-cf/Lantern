@@ -10,10 +10,11 @@ AUTHORIZE_URL = f"{CAMPFIRE_API_BASE}/ca/oauth/authorize"
 TOKEN_URL = f"{CAMPFIRE_API_BASE}/ca/oauth/token"
 WHOAMI_PATH = "/users/api/get-user-permissions"
 
-# Least privilege for the endowment engine: post journal entries, read the
-# ledger, tags and statements. Override with CAMPFIRE_SCOPES if needed.
-DEFAULT_SCOPES = ("accounts:write journal_entries:write transactions:read tags:read reports:read vendors:write "
-                  "invoices:read invoice_payments:read")
+# Empty: the authorize request leaves out `scope`, so Campfire grants every permission ticked
+# on the Lantern app (Dave, 2026-12-30: the revenue contract scope isn't in Lantern's list and
+# its name isn't documented; the app's own permissions are the ceiling anyway). Set
+# CAMPFIRE_SCOPES to a space-separated list to ask for less.
+DEFAULT_SCOPES = ""
 
 
 @dataclass(frozen=True)

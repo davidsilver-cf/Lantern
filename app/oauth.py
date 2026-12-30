@@ -83,17 +83,18 @@ def begin_authorization(conn: psycopg.Connection, settings: Settings, purpose: s
             "INSERT INTO oauth_pending (state, code_verifier, purpose) VALUES (%s, %s, %s)",
             (state, verifier, purpose),
         )
-    query = urlencode(
-        {
-            "response_type": "code",
-            "client_id": settings.client_id,
-            "redirect_uri": settings.redirect_uri,
-            "scope": settings.scopes,
-            "state": state,
-            "code_challenge": code_challenge(verifier),
-            "code_challenge_method": "S256",
-        }
-    )
+    params = {
+        "response_type": "code",
+        "client_id": settings.client_id,
+        "redirect_uri": settings.redirect_uri,
+        "scope": settings.scopes,
+        "state": state,
+        "code_challenge": code_challenge(verifier),
+        "code_challenge_method": "S256",
+    }
+    if not settings.scopes:
+        del params["scope"]  # Campfire then grants all of the app's permissions
+    query = urlencode(params)
     return f"{AUTHORIZE_URL}?{query}"
 
 

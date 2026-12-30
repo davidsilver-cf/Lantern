@@ -158,8 +158,11 @@ def _send(conn, client: CampfireClient, p: dict, entity_id: int) -> int:
                    {f: pledge_tags(conn, f, extra) for f in ids})
     resp = client.post(CONTRACT_PATH, json=body)
     if resp.status_code in (401, 403):
-        err = ("Campfire refused to create the contract. Add the permission for revenue contracts to the "
-               "Lantern app in Campfire, promote it, then reconnect the workspace.")
+        needed = resp.headers.get("WWW-Authenticate", "")
+        err = ("Campfire refused to create the contract (" + str(resp.status_code)
+               + (f": {needed}" if needed else "") + "). Check the Lantern app in Campfire has Contracts "
+               "(Revenue) at Write and is promoted, then reconnect the workspace on the Campfire page."
+               + (f" Campfire said: {resp.text[:200]}" if resp.text and not needed else ""))
     elif resp.status_code not in (200, 201):
         err = f"Campfire returned {resp.status_code} for the contract: {resp.text[:300]}"
     else:

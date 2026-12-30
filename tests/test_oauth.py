@@ -223,3 +223,17 @@ def test_login_for_connected_workspace_saves_the_new_tokens(conn, http):
     assert (done.purpose, done.tenant_id) == ("login", 46933)
     after = conn.execute("SELECT refresh_token_enc FROM campfire_connection").fetchone()[0]
     assert CIPHER.decrypt(after) != CIPHER.decrypt(before)
+
+
+@needs_db
+def test_scope_is_left_out_when_none_is_set_so_campfire_grants_the_apps_permissions(conn):
+    from dataclasses import replace
+    from urllib.parse import parse_qs, urlsplit
+
+    from app.config import DEFAULT_SCOPES
+
+    assert DEFAULT_SCOPES == ""
+    url = oauth.begin_authorization(conn, replace(SETTINGS, scopes=""))
+    assert "scope" not in parse_qs(urlsplit(url).query)
+    url = oauth.begin_authorization(conn, SETTINGS)
+    assert parse_qs(urlsplit(url).query)["scope"] == ["journal_entries:write tags:read"]

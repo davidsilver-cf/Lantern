@@ -100,11 +100,11 @@ def test_unlinked_and_sample_donors_are_refused(conn):
 @needs_db
 def test_refusal_is_saved_on_the_pledge(conn):
     pid = make_pledge(conn, total="1000.00", n=3, freq="annual")
-    with pytest.raises(pc.ContractError, match="permission"):
+    with pytest.raises(pc.ContractError, match="Contracts \\(Revenue\\) at Write"):
         pc.create(conn, FakeClient(status=403), pid, 66745)
     err, cid = conn.execute("SELECT campfire_contract_error, campfire_contract_id FROM pledge WHERE id = %s",
                             (pid,)).fetchone()
-    assert "permission" in err and cid is None
+    assert "reconnect" in err and cid is None
 
 
 def test_pledge_page_title_stays_plain():
