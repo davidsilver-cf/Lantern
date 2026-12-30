@@ -60,7 +60,7 @@ def make_pledge(conn, total="300.00", n=3, freq="monthly", customer=25372277, de
 def test_even_pledge_becomes_pending_review_contract(conn):
     pid = make_pledge(conn)
     client = FakeClient()
-    assert pc.create(conn, client, pid, 66745) == [4242]
+    assert pc.create(conn, client, pid, 66745) == 4242
     path, body = client.posts[0]
     fund = conn.execute("SELECT campfire_tag_id FROM fund ORDER BY number LIMIT 1").fetchone()[0]
     assert fund in body["tags"]  # the fund's tag rides on the contract (Campfire has no line tags)
@@ -113,50 +113,57 @@ def test_pledge_page_title_stays_plain():
 
 
 @needs_db
-def test_split_pledge_becomes_one_tagged_contract_per_fund(conn):
+def test_split_pledge_becomes_one_contract_with_a_line_per_fund(conn):
     from app import pledge_split
 
-    pid = make_pledge(conn, total="1000.00", n=2, freq="annual")
+    pid = make_pledge(conn, total="100000.00", n=2, freq="annual")
     f1, f2 = [r[0] for r in conn.execute("SELECT id FROM fund ORDER BY number LIMIT 2").fetchall()]
     pledge_split.save(conn, pid, [(f1, Decimal("60")), (f2, Decimal("40"))], None)
-
-    class Counting(FakeClient):
-        n = 0
-
-        def post(self, path, json=None):
-            self.posts.append((path, json))
-            Counting.n += 1
-            return httpx.Response(201, json={"id": 5000 + Counting.n})
-
-    client = Counting()
-    assert pc.create(conn, client, pid, 66745) == [5001, 5002]
-    bodies = [b for _, b in client.posts]
-    assert [b["lines"][0]["transaction_price"] for b in bodies] == [600.0, 400.0]
-    tags = [set(b["tags"]) for b in bodies]
+    client = FakeClient()
+    assert pc.create(conn, client, pid, 66745) == 4242
+    assert len(client.posts) == 1
+    body = client.posts[0][1]
+    assert [l["transaction_price"] for l in body["lines"]] == [60000.0, 40000.0]
+    assert body["lines"][0]["description"].startswith("Fund 101 Scholarship Fund:")
+    assert body["lines"][1]["description"].startswith("Fund 102 Faculty Chair Fund:")
     t1, t2 = [conn.execute("SELECT campfire_tag_id FROM fund WHERE id = %s", (f,)).fetchone()[0] for f in (f1, f2)]
-    assert t1 in tags[0] and t2 not in tags[0] and t2 in tags[1]
-    assert {b["crm_opportunity_id"] for b in bodies} == {f"lantern-pledge-{pid}-f{f1}", f"lantern-pledge-{pid}-f{f2}"}
-    assert pledge_split.payment_lines(conn, pid, Decimal("500")) == [
-        {"fund_id": f1, "amount": "300.00"}, {"fund_id": f2, "amount": "200.00"}]
-    with pytest.raises(pc.ContractError, match="contracts\\."):
+    assert t1 not in body["tags"] and t2 not in body["tags"]
+    assert t1 in body["lines"][0]["tags"] and t2 in body["lines"][1]["tags"] and t2 not in body["lines"][0]["tags"]
+    assert 1489173 in body["tags"] and 1492603 in body["tags"]  # Contribution, and both funds are perpetual
+    assert body["crm_opportunity_id"] == f"lantern-pledge-{pid}"
+    assert conn.execute("SELECT count(DISTINCT campfire_contract_id), count(*) FROM pledge_contract "
+                        "WHERE pledge_id = %s", (pid,)).fetchone() == (1, 2)
+    with pytest.raises(pc.ContractError, match="already has its"):
         pc.create(conn, client, pid, 66745)
 
 
 @needs_db
-def test_partial_failure_keeps_the_made_contract_and_retries_the_rest(conn):
+def test_per_fund_contracts_are_replaced_by_one_unless_billed(conn):
     from app import pledge_split
 
-    pid = make_pledge(conn, total="1000.00", n=2, freq="annual")
+    pid = make_pledge(conn, total="100000.00", n=2, freq="annual")
     f1, f2 = [r[0] for r in conn.execute("SELECT id FROM fund ORDER BY number LIMIT 2").fetchall()]
     pledge_split.save(conn, pid, [(f1, Decimal("50")), (f2, Decimal("50"))], None)
+    for f, cid in ((f1, 901), (f2, 902)):  # made the old way
+        conn.execute("INSERT INTO pledge_contract VALUES (%s, %s, %s)", (pid, f, cid))
+    conn.execute("UPDATE pledge SET campfire_contract_id = 901 WHERE id = %s", (pid,))
+    p = pc.load(conn, pid)
+    assert pc.old_contracts(p) == [901, 902] and "Replace" in pc.blocker(p)
+    with pytest.raises(pc.ContractError, match="Replace"):
+        pc.create(conn, FakeClient(), pid, 66745)
 
-    class FailSecond(FakeClient):
-        def post(self, path, json=None):
-            self.posts.append((path, json))
-            return httpx.Response(201 if len(self.posts) == 1 else 500, json={"id": 7001})
+    conn.execute("INSERT INTO campfire_invoice (id, tenant_id, client_id, revenue_contract) VALUES (1, 1, 25372277, 902)")
+    client = FakeClient()
+    with pytest.raises(pc.ContractError, match="already invoiced"):
+        pc.combine(conn, client, pid, 66745)
+    assert client.posts == []
+    conn.execute("DELETE FROM campfire_invoice")
 
-    with pytest.raises(pc.ContractError, match="1 of the pledge's contracts"):
-        pc.create(conn, FailSecond(), pid, 66745)
-    retry = FakeClient()
-    assert pc.create(conn, retry, pid, 66745) == [4242]
-    assert len(retry.posts) == 1
+    assert pc.combine(conn, client, pid, 66745) == (4242, [901, 902])
+    assert len(client.posts[0][1]["lines"]) == 2
+    assert pc.retired(conn, pid) == [901, 902]
+    assert conn.execute("SELECT DISTINCT campfire_contract_id FROM pledge_contract WHERE pledge_id = %s",
+                        (pid,)).fetchall() == [(4242,)]
+    assert conn.execute("SELECT campfire_contract_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0] == 4242
+    with pytest.raises(pc.ContractError, match="already has one"):
+        pc.combine(conn, client, pid, 66745)

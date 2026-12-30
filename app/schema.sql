@@ -528,3 +528,12 @@ CREATE TABLE IF NOT EXISTS pledge_release_line (
     amount      NUMERIC(14,2) NOT NULL,
     PRIMARY KEY (release_id, gift_id)
 );
+
+-- One contract per pledge (Dave, 2026-12-30). Per-fund contracts made before this and
+-- replaced by one contract are kept here, so staff know which to delete in Campfire.
+CREATE TABLE IF NOT EXISTS pledge_contract_retired (
+    pledge_id             INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
+    campfire_contract_id  BIGINT NOT NULL,
+    retired_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (pledge_id, campfire_contract_id)
+);

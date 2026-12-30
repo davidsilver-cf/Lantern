@@ -1313,7 +1313,11 @@ def pledge_detail(request: Request, pledge_id: int):
         if pledge["campfire_contract_id"] and pledge["campfire_contract_id"] not in contract_ids:
             contract_ids.append(pledge["campfire_contract_id"])
         billed = pledge_invoices.for_contract(conn, contract_ids) if contract_ids else None
-        contract_blocker = pledge_contracts.blocker(pledge_contracts.load(conn, pledge_id))
+        contract_ids = list(dict.fromkeys(contract_ids))
+        pc_info = pledge_contracts.load(conn, pledge_id)
+        contract_blocker = pledge_contracts.blocker(pc_info)
+        old_contracts = pledge_contracts.old_contracts(pc_info)
+        retired_contracts = pledge_contracts.retired(conn, pledge_id)
         split = pledge_split.funds(conn, pledge_id)
         journal = pledge_journals.build_entry(conn, pledge_id)
         journal_blocked = pledge_journals.blocker(pledge_journals.load(conn, pledge_id))
@@ -1334,7 +1338,8 @@ def pledge_detail(request: Request, pledge_id: int):
     return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, schedule=sched, line_class=line_class,
                   time_restricted=any(v.endswith("until paid") for v in line_class.values()),
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
-                  contract_blocker=contract_blocker, split=split, alloc_name=alloc_name,
+                  contract_blocker=contract_blocker, split=split, old_contracts=old_contracts,
+                  retired_contracts=retired_contracts, alloc_name=alloc_name,
                   journal=journal, journal_blocked=journal_blocked, connected=tenant_id is not None, unwound=unwound,
                   own_mix=[{"pool": pool_names[k], "pct": v} for k, v in own_mix.items()],
                   cf_error=request.query_params.get("cf_error"), cf_note=request.query_params.get("cf_note"))
@@ -1400,9 +1405,35 @@ def pledge_create_contract(request: Request, pledge_id: int):
             made = pledge_contracts.create(conn, campfire_client(tenant), pledge_id, entity)
         except (pledge_contracts.ContractError, oauth.OAuthError) as exc:
             return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
-    which = f"contract {made[0]}" if len(made) == 1 else f"{len(made)} contracts, one per fund,"
-    note = (f"Created Campfire {which} as Pending review. Check them in Campfire under Revenue, "
-            "then make them active to start billing.")
+    note = (f"Created Campfire contract {made} as Pending review, with a line per fund. Check it in Campfire "
+            "under Revenue, then make it active to start billing.")
+    return RedirectResponse(f"{back}?cf_note={quote(note)}", status_code=303)
+
+
+@staff.post("/pledges/{pledge_id}/campfire-contract/combine")
+def pledge_combine_contracts(request: Request, pledge_id: int):
+    """Replace a pledge's per-fund contracts with one contract. Reads the donor's invoices first,
+    so a contract Campfire has already billed is never replaced."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    back = f"/pledges/{pledge_id}"
+    with db(request) as conn:
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return RedirectResponse(f"{back}?cf_error={quote('Connect Campfire first.')}", status_code=303)
+        client = campfire_client(tenant)
+        donor = one(conn, "SELECT d.campfire_customer_id FROM pledge p JOIN donor d ON d.id = p.donor_id "
+                          "WHERE p.id = %s", (pledge_id,))
+        try:
+            if donor["campfire_customer_id"]:
+                pledge_invoices.refresh(conn, client, tenant, int(donor["campfire_customer_id"]))
+            new, old = pledge_contracts.combine(conn, client, pledge_id, entity)
+        except (pledge_contracts.ContractError, pledge_invoices.InvoiceError, oauth.OAuthError) as exc:
+            return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
+    note = (f"Created Campfire contract {new} as Pending review, with a line per fund. Now delete the old "
+            f"contract{'s' if len(old) != 1 else ''} {', '.join(map(str, old))} in Campfire under Revenue "
+            "(they're Pending review and haven't billed), then make the new one active.")
     return RedirectResponse(f"{back}?cf_note={quote(note)}", status_code=303)
 
 
