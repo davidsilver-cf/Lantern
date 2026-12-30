@@ -217,3 +217,31 @@ def test_two_clicks_at_once_make_one_contract(conn):
         t.join()
     assert len(client.posts) == 1
     assert sorted(results, key=str) == [4242, "This pledge already has its Campfire contract, 4242."]
+
+
+@needs_db
+def test_setup_sheet_and_linking_a_contract_made_by_hand(conn):
+    from app import pledge_split
+
+    pid = make_pledge(conn, total="100000.00", n=2, freq="annual")
+    f1, f2 = [r[0] for r in conn.execute("SELECT id FROM fund WHERE number IN ('101', '106') ORDER BY number").fetchall()]
+    pledge_split.save(conn, pid, [(f1, Decimal("50")), (f2, Decimal("50"))], None)
+    sheet = pc.setup_sheet(conn, pid)
+    assert [l["amount"] for l in sheet["lines"]] == [Decimal("50000.00"), Decimal("50000.00")]
+    assert sheet["lines"][1]["tags"] == ["106 Operating Fund", "With Donor Restrictions - Temporary", "Contribution"]
+    assert sheet["tags"] == ["Contribution"]  # restrictions differ, so only the activity is shared
+    assert sheet["lines"][0]["cadence"] == "Annual"
+
+    assert pc.parse_link("https://app.meetcampfire.com/revenue/contracts/14830") == (14830, None)
+    assert pc.parse_link(" ctr-0000002 ") == (None, "CTR-0000002")
+    assert "first time" in pc.link(conn, pid, "CTR-0000002")
+    with pytest.raises(pc.ContractError, match="already has"):
+        pc.create(conn, FakeClient(), pid, 66745)
+    conn.execute("INSERT INTO campfire_invoice (id, tenant_id, client_id, revenue_contract, contract_label) "
+                 "VALUES (9, 1, 25372277, 14830, 'CTR-0000002 · Pledge')")
+    pc.resolve_numbers(conn)
+    assert conn.execute("SELECT campfire_contract_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0] == 14830
+    assert conn.execute("SELECT count(*) FROM pledge_contract WHERE pledge_id = %s AND campfire_contract_id = 14830",
+                        (pid,)).fetchone()[0] == 2
+    assert pc.link(conn, pid, "") is None
+    assert conn.execute("SELECT campfire_contract_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0] is None

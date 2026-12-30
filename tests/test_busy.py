@@ -27,6 +27,9 @@ def test_pledge_page_keeps_the_contract_result(app_client):  # noqa: F811
     assert "/static/busy.js" in client.get("/").text
     conn.execute("UPDATE pledge SET campfire_contract_error = 'Campfire refused.' WHERE id = %s", (pid,))
     assert "The last try didn't finish. Campfire refused." in client.get(f"/pledges/{pid}").text
+    conn.execute("UPDATE pledge SET campfire_contract_number = 'CTR-0000002' WHERE id = %s", (pid,))
+    page = client.get(f"/pledges/{pid}").text
+    assert "Linked to CTR-0000002" in page and "last try" not in page
     conn.execute("UPDATE pledge SET campfire_contract_id = 4242 WHERE id = %s", (pid,))
     page = client.get(f"/pledges/{pid}").text
     assert "Contract 4242 in Campfire" in page and "last try" not in page

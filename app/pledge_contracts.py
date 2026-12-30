@@ -77,8 +77,8 @@ def blocker(p: dict) -> str | None:
     """Why the pledge can't be sent, or None."""
     if old_contracts(p):
         return "This pledge was sent as one contract per fund. Replace them with one contract below."
-    if p["campfire_contract_id"] or p["made"]:
-        made = p["campfire_contract_id"] or next(iter(p["made"].values()))
+    if p["campfire_contract_id"] or p["made"] or p.get("campfire_contract_number"):
+        made = p.get("campfire_contract_number") or p["campfire_contract_id"] or next(iter(p["made"].values()))
         return f"This pledge already has its Campfire contract, {made}."
     if p["demo"]:
         return "Sample pledges are never sent to Campfire."
@@ -241,3 +241,76 @@ def combine(conn, client: CampfireClient, pledge_id: int, entity_id: int) -> tup
 def retired(conn, pledge_id: int) -> list[int]:
     return [r["campfire_contract_id"] for r in _q(
         conn, "SELECT campfire_contract_id FROM pledge_contract_retired WHERE pledge_id = %s ORDER BY 1", (pledge_id,))]
+
+
+# ---------- set up by hand in Campfire ----------
+# Campfire's app permissions (2026-12-30) cover only the older Revenue Recognition contracts,
+# not Revenue v2 contracts, so an app can't create a v2 contract. Until it can, Lantern shows
+# exactly what to enter in Campfire, and staff link the saved contract by its id, URL or number.
+
+def tag_names(conn, ids: list[int]) -> list[str]:
+    names = {}
+    for sql in ("SELECT campfire_tag_id, number || ' ' || name FROM fund",
+                "SELECT campfire_tag_id, tag_name FROM restriction_tag", "SELECT campfire_tag_id, name FROM activity_tag"):
+        for tid, name in conn.execute(sql).fetchall():
+            if tid is not None:
+                names[int(tid)] = name
+    return [names.get(int(t), f"tag {t}") for t in ids]
+
+
+def setup_sheet(conn, pledge_id: int) -> dict:
+    """What to type into Campfire for this pledge's contract: the same contract Lantern would send."""
+    p = load(conn, pledge_id)
+    amounts = dict(fund_allocations.split(Decimal(p["total_amount"]), [(f["fund_id"], f["pct"]) for f in p["funds"]]))
+    ids = [f["fund_id"] for f in p["funds"]]
+    act = _q(conn, "SELECT campfire_tag_id FROM activity_tag WHERE process = 'contribution'")
+    extra = [int(act[0]["campfire_tag_id"])] if act and act[0]["campfire_tag_id"] else []
+    body = payload(p, amounts, 0, None, contract_tags(conn, p["funds"]), {f: fund_label(conn, f) for f in ids},
+                   {f["fund_id"]: pledge_tags(conn, f, extra) for f in p["funds"]})
+    return {
+        "customer": p["donor"], "customer_id": p["campfire_customer_id"], "name": body["name"],
+        "execution_date": body["execution_date"], "service_start": body["service_start"],
+        "service_end": body["service_end"], "tags": tag_names(conn, body["tags"]),
+        "lines": [{"description": l["description"], "amount": Decimal(str(l["transaction_price"])).quantize(Decimal("0.01")),
+                   "cadence": l["billing_cadence"].replace("_", " ").title(), "tags": tag_names(conn, l["tags"])}
+                  for l in body["lines"]],
+    }
+
+
+def parse_link(text: str) -> tuple[int | None, str | None]:
+    """A contract id (digits, or the last number in a Campfire URL) or a contract number like CTR-0000002."""
+    import re
+
+    t = (text or "").strip()
+    m = re.fullmatch(r"(?i)(CTR-\d+)", t)
+    if m:
+        return None, m.group(1).upper()
+    nums = re.findall(r"\d+", t)
+    return (int(nums[-1]), None) if nums else (None, None)
+
+
+def link(conn, pledge_id: int, text: str) -> str | None:
+    """Tie the pledge (all its funds) to a contract made in Campfire. Returns a note for staff, or None
+    when the link was cleared."""
+    cid, number = parse_link(text)
+    if cid is None and number:
+        found = _q(conn, "SELECT revenue_contract FROM campfire_invoice WHERE contract_label LIKE %s "
+                         "AND revenue_contract IS NOT NULL LIMIT 1", (number + "%",))
+        cid = int(found[0]["revenue_contract"]) if found else None
+    conn.execute("UPDATE pledge SET campfire_contract_number = %s WHERE id = %s", (number, pledge_id))
+    if cid is None:
+        conn.execute("DELETE FROM pledge_contract WHERE pledge_id = %s", (pledge_id,))
+        conn.execute("UPDATE pledge SET campfire_contract_id = NULL WHERE id = %s", (pledge_id,))
+        if number:
+            return (f"Saved {number}. Lantern ties it to its invoices the first time Read from Campfire finds one, "
+                    "or paste the contract's link from Campfire instead.")
+        return None
+    _remember(conn, pledge_id, [f["fund_id"] for f in pledge_split.funds(conn, pledge_id)], cid)
+    return f"Linked Campfire contract {number or cid}."
+
+
+def resolve_numbers(conn) -> None:
+    """After reading invoices: tie pledges saved with only a contract number to that contract."""
+    for r in _q(conn, "SELECT id, campfire_contract_number AS n FROM pledge "
+                      "WHERE campfire_contract_number IS NOT NULL AND campfire_contract_id IS NULL"):
+        link(conn, r["id"], r["n"])
