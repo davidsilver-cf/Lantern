@@ -1390,6 +1390,8 @@ def pledge_detail(request: Request, pledge_id: int):
         contract_blocker = pledge_contracts.blocker(pc_info)
         old_contracts = pledge_contracts.old_contracts(pc_info)
         retired_contracts = pledge_contracts.retired(conn, pledge_id)
+        sheet = pledge_contracts.setup_sheet(conn, pledge_id) \
+            if customer_id and not contract_ids and not pledge["campfire_contract_number"] else None
         split = pledge_split.funds(conn, pledge_id)
         journal = pledge_journals.build_entry(conn, pledge_id)
         journal_blocked = pledge_journals.blocker(pledge_journals.load(conn, pledge_id))
@@ -1412,7 +1414,7 @@ def pledge_detail(request: Request, pledge_id: int):
                   time_restricted=any(v.endswith("until paid") for v in line_class.values()),
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
                   contract_blocker=contract_blocker, split=split, old_contracts=old_contracts,
-                  retired_contracts=retired_contracts, alloc_name=alloc_name,
+                  retired_contracts=retired_contracts, sheet=sheet, alloc_name=alloc_name,
                   journal=journal, journal_blocked=journal_blocked, connected=tenant_id is not None, unwound=unwound,
                   own_mix=[{"pool": pool_names[k], "pct": v} for k, v in own_mix.items()],
                   cf_error=request.query_params.get("cf_error"), cf_note=request.query_params.get("cf_note"))
@@ -1469,6 +1471,7 @@ def pledge_campfire_refresh(request: Request, pledge_id: int):
             return RedirectResponse(f"{back}?cf_error={quote('Connect Campfire first.')}", status_code=303)
         try:
             n = pledge_invoices.refresh(conn, campfire_client(tenant), tenant, int(donor["campfire_customer_id"]))
+            pledge_contracts.resolve_numbers(conn)
         except (pledge_invoices.InvoiceError, oauth.OAuthError) as exc:
             return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
     note = f"Read {n} contract invoice{'s' if n != 1 else ''} from Campfire."
@@ -1524,12 +1527,13 @@ def pledge_combine_contracts(request: Request, pledge_id: int):
 
 @staff.post("/pledges/{pledge_id}/contract")
 def pledge_link_contract(request: Request, pledge_id: int, contract: str = Form("")):
-    """Tie the pledge to the Campfire contract that bills it (picked from the contracts seen on invoices)."""
+    """Tie the pledge to the Campfire contract that bills it: picked from the contracts seen on invoices,
+    or pasted (its id, its link from Campfire, or its number like CTR-0000002)."""
     with db(request) as conn:
         one(conn, "SELECT id FROM pledge WHERE id = %s", (pledge_id,))
-        value = int(contract) if contract.strip().isdigit() else None
-        conn.execute("UPDATE pledge SET campfire_contract_id = %s WHERE id = %s", (value, pledge_id))
-    return RedirectResponse(f"/pledges/{pledge_id}", status_code=303)
+        note = pledge_contracts.link(conn, pledge_id, contract)
+    back = f"/pledges/{pledge_id}"
+    return RedirectResponse(f"{back}?cf_note={quote(note)}" if note else back, status_code=303)
 
 
 # ---------- allocation records ----------
