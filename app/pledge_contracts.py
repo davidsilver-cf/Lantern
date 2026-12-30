@@ -4,9 +4,16 @@ Dave (2026-12-22): staff shouldn't retype pledges in Campfire. Lantern sends the
 for the donor's customer with one "Pledge installment" line billed at the pledge's cadence.
 It is created as PENDING_REVIEW, so nothing bills until someone makes it active in Campfire.
 
-Campfire takes tags only on the whole contract, not on its lines. So a pledge split across
-funds becomes one contract per fund, each carrying that fund's tag, its restriction tag and
-the Contribution activity tag (no pool tag: the money isn't in a pool until it's paid and invested).
+Dave (2026-12-30): a pledge is ONE contract, with a line per fund. Campfire's API documents tags only
+on the whole contract, not on its lines (its screen shows line tags), so each line names its
+fund in its description and also sends that fund's tags, and
+the contract carries the tags every fund shares (the Contribution activity tag, and the
+restriction when all funds have the same one). A one-fund pledge also carries its fund tag.
+No pool tag: the money isn't in a pool until it's paid and invested. Lantern's own pledge
+journal carries the full fund tags.
+
+A pledge sent before this as one contract per fund can be replaced by one contract
+(combine), as long as Campfire hasn't invoiced any of the old ones.
 
     POST /rev/api/v1/contracts   (nested lines; payment_term null = due on receipt)
 
@@ -22,7 +29,7 @@ from decimal import Decimal
 from . import fund_allocations, pledge_split
 from . import pledges as pledge_math
 from .campfire import CampfireClient
-from .posting import line_tags
+from .pledge_journals import pledge_tags
 
 CONTRACT_PATH = "/rev/api/v1/contracts"
 CADENCE = {"monthly": "MONTHLY", "quarterly": "QUARTERLY", "annual": "ANNUAL"}
@@ -66,8 +73,10 @@ def is_even(p: dict) -> bool:
 
 def blocker(p: dict) -> str | None:
     """Why the pledge can't be sent, or None."""
-    if p["campfire_contract_id"] and not p["made"] or all(f["fund_id"] in p["made"] for f in p["funds"]):
-        return "This pledge already has its Campfire contract" + ("s." if len(p["funds"]) > 1 else ".")
+    if old_contracts(p):
+        return "This pledge was sent as one contract per fund. Replace them with one contract below."
+    if p["campfire_contract_id"] or p["made"]:
+        return "This pledge already has its Campfire contract."
     if p["demo"]:
         return "Sample pledges are never sent to Campfire."
     if not p["campfire_customer_id"]:
@@ -83,70 +92,130 @@ def service_end(p: dict) -> date:
     return pledge_math.add_months(p["first_due"], months) - timedelta(days=1)
 
 
-def payload(p: dict, fund: dict, amount: Decimal, entity_id: int, product_id: int | None, tags: list[int]) -> dict:
+def fund_label(conn, fund_id: int) -> str:
+    r = _q(conn, "SELECT number, name FROM fund WHERE id = %s", (fund_id,))[0]
+    return f"{r['number']} {r['name']}"
+
+
+def payload(p: dict, amounts: dict, entity_id: int, product_id: int | None, tags: list[int],
+            labels: dict, line_tags: dict | None = None) -> dict:
+    """One contract for the pledge, one line per fund."""
     start, end = p["first_due"].isoformat(), service_end(p).isoformat()
     split = len(p["funds"]) > 1
-    line = {
-        "product_name": "Pledge installment",
-        "description": f"Pledge to {fund['fund']}: {p['installments']} {p['frequency']} "
-                       f"installment{'s' if p['installments'] != 1 else ''}"
-                       + (f" ({format(fund['pct'].normalize(), 'f')}% of a {p['total_amount']:,.2f} pledge)" if split else ""),
-        "quantity": 1, "unit_price": float(amount), "transaction_price": float(amount),
-        "service_start": start, "service_end": end,
-        "billing_cadence": CADENCE[p["frequency"]], "billing_timing": "ADVANCE", "net_terms": 0,
-        # As on Dave's hand-made test contract CTR-0000001: unit price = the whole amount, which
-        # Campfire spreads over the billing periods. A pledge isn't recurring revenue, so not MRR.
-        "invoice_calculation": "FIXED_QUANTITY", "is_mrr": False,
-    }
-    if product_id:
-        line["product"] = product_id
+    lines = []
+    for fund in p["funds"]:
+        amount = amounts[fund["fund_id"]]
+        line = {
+            "product_name": "Pledge installment",
+            "description": f"Fund {labels[fund['fund_id']]}: {p['installments']} {p['frequency']} "
+                           f"installment{'s' if p['installments'] != 1 else ''}"
+                           + (f" ({format(fund['pct'].normalize(), 'f')}% of a {p['total_amount']:,.2f} pledge)"
+                              if split else ""),
+            "quantity": 1, "unit_price": float(amount), "transaction_price": float(amount),
+            "service_start": start, "service_end": end,
+            "billing_cadence": CADENCE[p["frequency"]], "billing_timing": "ADVANCE", "net_terms": 0,
+            # As on Dave's hand-made test contract CTR-0000001: unit price = the whole amount, which
+            # Campfire spreads over the billing periods. A pledge isn't recurring revenue, so not MRR.
+            "invoice_calculation": "FIXED_QUANTITY", "is_mrr": False,
+        }
+        if product_id:
+            line["product"] = product_id
+        if line_tags:
+            # Campfire's contract screen shows tags per line (Dave, 2026-12-30), but its API docs
+            # don't list the field yet. Sent in the shape the contract's own tags take; if the API
+            # doesn't know it, it is ignored and the line still names its fund.
+            line["tags"] = line_tags[fund["fund_id"]]
+        lines.append(line)
     return {
-        "name": f"Pledge {p['id']}: {p['donor']}" + (f" · {fund['fund']}" if split else ""),
+        "name": f"Pledge {p['id']}: {p['donor']}",
         "status": "PENDING_REVIEW", "source": "MANUAL",
         "entity": entity_id, "client": int(p["campfire_customer_id"]), "tags": tags,
         "execution_date": p["pledge_date"].isoformat(), "service_start": start, "service_end": end,
         "currency": "USD", "payment_term": None, "renewal_behavior": "NONE",
-        "crm_opportunity_id": f"lantern-pledge-{p['id']}" + (f"-f{fund['fund_id']}" if split else ""),
-        "lines": [line],
+        "crm_opportunity_id": f"lantern-pledge-{p['id']}",
+        "lines": lines,
     }
 
 
-def contract_tags(conn, fund_id: int) -> list[int]:
+def contract_tags(conn, fund_ids: list[int]) -> list[int]:
+    """The tags every fund of the pledge shares, as the pledge journal tags them (so a fund
+    without donor restrictions shows as time-restricted). One fund: all its tags."""
     act = _q(conn, "SELECT campfire_tag_id FROM activity_tag WHERE process = 'contribution'")
     extra = [int(act[0]["campfire_tag_id"])] if act and act[0]["campfire_tag_id"] else []
-    return line_tags(conn, fund_id, with_pool=False) + extra
+    sets = [pledge_tags(conn, f, extra) for f in fund_ids]
+    first = sets[0]
+    return [t for t in first if all(t in s for s in sets[1:])]
 
 
-def create(conn, client: CampfireClient, pledge_id: int, entity_id: int) -> list[int]:
-    """Send one contract per fund not yet sent and remember each id. Raises ContractError for staff."""
+def _send(conn, client: CampfireClient, p: dict, entity_id: int) -> int:
+    product = _q(conn, "SELECT value FROM app_setting WHERE key = 'campfire_pledge_product_id'")
+    product_id = int(product[0]["value"]) if product and str(product[0]["value"]).isdigit() else None
+    amounts = dict(fund_allocations.split(Decimal(p["total_amount"]), [(f["fund_id"], f["pct"]) for f in p["funds"]]))
+    ids = [f["fund_id"] for f in p["funds"]]
+    act = _q(conn, "SELECT campfire_tag_id FROM activity_tag WHERE process = 'contribution'")
+    extra = [int(act[0]["campfire_tag_id"])] if act and act[0]["campfire_tag_id"] else []
+    body = payload(p, amounts, entity_id, product_id, contract_tags(conn, ids), {f: fund_label(conn, f) for f in ids},
+                   {f: pledge_tags(conn, f, extra) for f in ids})
+    resp = client.post(CONTRACT_PATH, json=body)
+    if resp.status_code in (401, 403):
+        err = ("Campfire refused to create the contract. Add the permission for revenue contracts to the "
+               "Lantern app in Campfire, promote it, then reconnect the workspace.")
+    elif resp.status_code not in (200, 201):
+        err = f"Campfire returned {resp.status_code} for the contract: {resp.text[:300]}"
+    else:
+        return int(resp.json()["id"])
+    conn.execute("UPDATE pledge SET campfire_contract_error = %s WHERE id = %s", (err, p["id"]))
+    raise ContractError(err)
+
+
+def _remember(conn, pledge_id: int, fund_ids: list[int], cid: int) -> None:
+    conn.execute("DELETE FROM pledge_contract WHERE pledge_id = %s", (pledge_id,))
+    for f in fund_ids:
+        conn.execute("INSERT INTO pledge_contract (pledge_id, fund_id, campfire_contract_id) VALUES (%s, %s, %s)",
+                     (pledge_id, f, cid))
+    conn.execute("UPDATE pledge SET campfire_contract_id = %s, campfire_contract_error = NULL WHERE id = %s",
+                 (cid, pledge_id))
+
+
+def create(conn, client: CampfireClient, pledge_id: int, entity_id: int) -> int:
+    """Send the pledge's one contract and remember its id. Raises ContractError for staff."""
     p = load(conn, pledge_id)
     why = blocker(p)
     if why:
         raise ContractError(why)
-    product = _q(conn, "SELECT value FROM app_setting WHERE key = 'campfire_pledge_product_id'")
-    product_id = int(product[0]["value"]) if product and str(product[0]["value"]).isdigit() else None
-    amounts = dict(fund_allocations.split(Decimal(p["total_amount"]), [(f["fund_id"], f["pct"]) for f in p["funds"]]))
-    made = []
-    for fund in p["funds"]:
-        if fund["fund_id"] in p["made"]:
-            continue
-        body = payload(p, fund, amounts[fund["fund_id"]], entity_id, product_id, contract_tags(conn, fund["fund_id"]))
-        resp = client.post(CONTRACT_PATH, json=body)
-        if resp.status_code in (401, 403):
-            err = ("Campfire refused to create the contract. Add the permission for revenue contracts to the "
-                   "Lantern app in Campfire, promote it, then reconnect the workspace.")
-        elif resp.status_code not in (200, 201):
-            err = f"Campfire returned {resp.status_code} for the contract: {resp.text[:300]}"
-        else:
-            cid = int(resp.json()["id"])
-            conn.execute("INSERT INTO pledge_contract (pledge_id, fund_id, campfire_contract_id) VALUES (%s, %s, %s)",
-                         (pledge_id, fund["fund_id"], cid))
-            conn.execute("UPDATE pledge SET campfire_contract_id = coalesce(campfire_contract_id, %s), "
-                         "campfire_contract_error = NULL WHERE id = %s", (cid, pledge_id))
-            made.append(cid)
-            continue
-        if made:
-            err += f" ({len(made)} of the pledge's contracts were created; try again for the rest.)"
-        conn.execute("UPDATE pledge SET campfire_contract_error = %s WHERE id = %s", (err, pledge_id))
-        raise ContractError(err)
-    return made
+    cid = _send(conn, client, p, entity_id)
+    _remember(conn, pledge_id, [f["fund_id"] for f in p["funds"]], cid)
+    return cid
+
+
+def old_contracts(p: dict) -> list[int]:
+    """The per-fund contracts of a pledge sent before pledges became one contract, or []."""
+    ids = sorted(set(p["made"].values()))
+    partial = ids and not all(f["fund_id"] in p["made"] for f in p["funds"])
+    return ids if len(ids) > 1 or partial else []
+
+
+def combine(conn, client: CampfireClient, pledge_id: int, entity_id: int) -> tuple[int, list[int]]:
+    """Replace a pledge's per-fund contracts with one contract. Refused once Campfire has invoiced
+    any of them (read invoices first). Lantern doesn't delete the old contracts in Campfire;
+    returns the new id and the old ones for staff to delete there."""
+    p = load(conn, pledge_id)
+    old = old_contracts(p)
+    if not old:
+        raise ContractError("This pledge already has one contract.")
+    billed = conn.execute("SELECT count(*) FROM campfire_invoice WHERE revenue_contract = ANY(%s)", (old,)).fetchone()[0]
+    if billed:
+        raise ContractError("Campfire has already invoiced this pledge's contracts, so they stay as they are.")
+    if p["demo"] or not p["campfire_customer_id"]:
+        raise ContractError(blocker(p) or "This pledge can't be sent to Campfire.")
+    cid = _send(conn, client, p, entity_id)
+    for o in old:
+        conn.execute("INSERT INTO pledge_contract_retired (pledge_id, campfire_contract_id) VALUES (%s, %s) "
+                     "ON CONFLICT DO NOTHING", (pledge_id, o))
+    _remember(conn, pledge_id, [f["fund_id"] for f in p["funds"]], cid)
+    return cid, old
+
+
+def retired(conn, pledge_id: int) -> list[int]:
+    return [r["campfire_contract_id"] for r in _q(
+        conn, "SELECT campfire_contract_id FROM pledge_contract_retired WHERE pledge_id = %s ORDER BY 1", (pledge_id,))]

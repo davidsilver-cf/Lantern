@@ -41,14 +41,21 @@
 <div class="panel" style="margin-top:18px"><h2>Campfire invoices</h2>
 {% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>
 {% else %}
-{% if not pledge.campfire_contract_id %}
+{% if old_contracts %}
+<div style="margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px">
+<form method="post" action="/pledges/{{ pledge.id }}/campfire-contract/combine" style="display:flex;gap:12px;align-items:center;margin:0">
+  <button class="btn" style="white-space:nowrap">Replace with one contract</button>
+  <span class="muted">This pledge was sent as {{ old_contracts|length }} contract{{ "s" if old_contracts|length != 1 }}, one per fund (Campfire {{ old_contracts|join(", ") }}). Lantern reads the donor's invoices first and stops if any of them has billed. Otherwise it creates one contract with a line per fund, as Pending review; then delete the old ones in Campfire.</span>
+</form></div>
+{% elif not pledge.campfire_contract_id %}
 <div style="margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px">
 {% if contract_blocker %}<p class="muted" style="margin:0">{{ contract_blocker }}</p>
 {% else %}<form method="post" action="/pledges/{{ pledge.id }}/campfire-contract" style="display:flex;gap:12px;align-items:center;margin:0">
-  <button class="btn" style="white-space:nowrap">Create contract{{ "s" if split|length > 1 }} in Campfire</button>
-  <span class="muted">Sends {{ pledge.installments }} {{ pledge.frequency }} installment{{ "s" if pledge.installments != 1 }} of the {{ pledge.total_amount|money }} pledge{% if split|length > 1 %} as {{ split|length }} contracts, one per fund, so each carries its fund's tags{% else %}, tagged with its fund{% endif %}, as Pending review. Nothing bills until you make {{ 'them' if split|length > 1 else 'it' }} active in Campfire.</span>
+  <button class="btn" style="white-space:nowrap">Create contract in Campfire</button>
+  <span class="muted">Sends {{ pledge.installments }} {{ pledge.frequency }} installment{{ "s" if pledge.installments != 1 }} of the {{ pledge.total_amount|money }} pledge as one contract{% if split|length > 1 %} with a line per fund, each line naming its fund{% else %}, tagged with its fund{% endif %}, as Pending review. Nothing bills until you make it active in Campfire.</span>
 </form>{% endif %}
 </div>{% endif %}
+{% if retired_contracts %}<p class="notice" style="margin:0 0 14px">Replaced by one contract: delete Campfire contract{{ "s" if retired_contracts|length != 1 }} {{ retired_contracts|join(", ") }} in Campfire under Revenue if you haven't yet, so the pledge isn't billed twice.</p>{% endif %}
 <p class="muted">Campfire raises and collects the installment invoices. Lantern only reads them.
 {% if billed and billed.synced %}Last read {{ billed.synced.strftime("%b %-d, %Y") }}.{% endif %}</p>
 <form method="post" action="/pledges/{{ pledge.id }}/campfire-refresh" style="display:inline"><button class="btn ghost">Read from Campfire</button></form>
