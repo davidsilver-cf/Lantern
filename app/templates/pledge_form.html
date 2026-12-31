@@ -86,6 +86,13 @@
     rate.addEventListener("input", () => { auto = false; update(); });
     update();
   })();</script>
+  <label>Contract name in Campfire <span class="hint">Optional. Left blank, it's the donor and pledge date.</span><input name="contract_name" id="contract-name" value="{{ form.contract_name or '' }}" maxlength="200"></label>
+  <script>(() => {
+    const donor = document.querySelector("[name=donor_id]"), made = document.querySelector("[name=pledge_date]"),
+          name = document.getElementById("contract-name");
+    const show = () => { const d = donor.selectedOptions[0]; name.placeholder = d && made.value ? `${d.text} Pledge ${made.value}` : ""; };
+    donor.addEventListener("change", show); made.addEventListener("input", show); show();
+  })();</script>
   <div class="actions"><button class="btn ghost" name="action" value="preview">Preview schedule</button>{% if preview %}<button class="btn" name="action" value="save">Save pledge</button>{% endif %}</div>
 </form></div>
 {% if preview %}

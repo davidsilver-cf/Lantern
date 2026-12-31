@@ -1233,7 +1233,7 @@ def pledge_split_choice(conn, raw: dict) -> tuple[list[tuple[int, Decimal]], int
 
 def pledge_new(request: Request, raw: dict):
     keys = ("donor_id", "fund_id", "allocation_id", "pledge_date", "total_amount", "installments", "frequency",
-            "first_due", "discount_rate", "rate_note", "restriction", "restriction_note")
+            "first_due", "discount_rate", "rate_note", "restriction", "restriction_note", "contract_name")
     form = {k: str(raw.get(k, "") or "") for k in keys}
     for k in ("donor_id", "fund_id"):
         form[k] = int(form[k]) if form[k].isdigit() else None
@@ -1243,6 +1243,7 @@ def pledge_new(request: Request, raw: dict):
     try:
         if not form["donor_id"]:
             raise ValueError("Pick a donor")
+        contract_name = pledge_contracts.clean_name(form["contract_name"])
         total = parse_amount(form["total_amount"], "Pledge amount")
         made = parse_date(form["pledge_date"], "Pledge date")
         first = parse_date(form["first_due"], "First payment date")
@@ -1300,10 +1301,10 @@ def pledge_new(request: Request, raw: dict):
         pledge_id = conn.execute("""
             INSERT INTO pledge (donor_id, fund_id, pledge_date, total_amount, installments, frequency,
                                 first_due, discount_rate, present_value, allocation_id, rate_source, rate_note,
-                                restriction_note)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+                                restriction_note, contract_name)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """, (form["donor_id"], pcts[0][0], made, total, installments, form["frequency"], first, rate, pv,
-              alloc_id, source, form["rate_note"].strip() or None, r_note)).fetchone()[0]
+              alloc_id, source, form["rate_note"].strip() or None, r_note, contract_name)).fetchone()[0]
         for r in sched:
             conn.execute(
                 "INSERT INTO pledge_installment (pledge_id, seq, due_date, amount) VALUES (%s, %s, %s, %s)",
@@ -1428,7 +1429,9 @@ def pledge_detail(request: Request, pledge_id: int):
     return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, restriction_locked=restriction_locked, schedule=sched, line_class=line_class,
                   time_restricted=any(v.endswith("until paid") for v in line_class.values()),
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
-                  contract_blocker=contract_blocker, split=split, old_contracts=old_contracts,
+                  contract_blocker=contract_blocker, split=split,
+                  contract_name=pledge_contracts.contract_name(pc_info), default_name=pledge_contracts.default_name(pc_info),
+                  can_rename=pledge_contracts.can_rename(pc_info), old_contracts=old_contracts,
                   retired_contracts=retired_contracts, sheet=sheet, alloc_name=alloc_name,
                   journal=journal, journal_blocked=journal_blocked, connected=tenant_id is not None, unwound=unwound,
                   own_mix=[{"pool": pool_names[k], "pct": v} for k, v in own_mix.items()],
@@ -1445,6 +1448,18 @@ def pledge_restriction_save(request: Request, pledge_id: int, restriction: str =
     except ValueError as exc:
         return RedirectResponse(f"/pledges/{pledge_id}?cf_error={quote(str(exc))}", status_code=303)
     return RedirectResponse(f"/pledges/{pledge_id}", status_code=303)
+
+
+@staff.post("/pledges/{pledge_id}/contract-name")
+def pledge_contract_name_save(request: Request, pledge_id: int, contract_name: str = Form("")):
+    back = f"/pledges/{pledge_id}"
+    try:
+        with db(request) as conn:
+            one(conn, "SELECT id FROM pledge WHERE id = %s", (pledge_id,))
+            pledge_contracts.rename(conn, pledge_id, contract_name)
+    except ValueError as exc:
+        return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
+    return RedirectResponse(f"{back}#contract-name", status_code=303)
 
 
 @staff.post("/pledges/{pledge_id}/post")
@@ -1494,8 +1509,9 @@ def pledge_campfire_refresh(request: Request, pledge_id: int):
 
 
 @staff.post("/pledges/{pledge_id}/campfire-contract")
-def pledge_create_contract(request: Request, pledge_id: int):
-    """Start the pledge's Revenue 2.0 contract in Campfire, as Pending review."""
+def pledge_create_contract(request: Request, pledge_id: int, contract_name: str | None = Form(None)):
+    """Start the pledge's Revenue 2.0 contract in Campfire, as Pending review. A name typed on the
+    page but not saved yet comes along, so it isn't lost."""
     from .main import campfire_client  # main imports this module
     from . import oauth
 
@@ -1505,8 +1521,10 @@ def pledge_create_contract(request: Request, pledge_id: int):
         if tenant is None or entity is None:
             return RedirectResponse(f"{back}?cf_error={quote('Connect Campfire first.')}", status_code=303)
         try:
+            if contract_name is not None and pledge_contracts.can_rename(pledge_contracts.load(conn, pledge_id)):
+                pledge_contracts.rename(conn, pledge_id, contract_name)
             made = pledge_contracts.create(conn, campfire_client(tenant), pledge_id, entity)
-        except (pledge_contracts.ContractError, oauth.OAuthError) as exc:
+        except (pledge_contracts.ContractError, oauth.OAuthError, ValueError) as exc:
             return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
     note = (f"Created Campfire contract {made} as Pending review, with a line per fund. Check it in Campfire "
             "under Revenue, then make it active to start billing.")
