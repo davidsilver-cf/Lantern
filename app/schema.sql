@@ -584,3 +584,12 @@ ALTER TABLE pledge ADD COLUMN IF NOT EXISTS campfire_contract_number TEXT;
 ALTER TABLE pledge ADD COLUMN IF NOT EXISTS campfire_activation_note TEXT;
 -- Staff's own name for the pledge's Campfire contract; empty = donor and pledge date.
 ALTER TABLE pledge ADD COLUMN IF NOT EXISTS contract_name TEXT;
+
+-- Pledge payments (Dave, 2026-12-31): which Campfire invoice payment each payment recorded on a
+-- pledge is, so one payment is never recorded twice and only cash Campfire has is invested.
+CREATE TABLE IF NOT EXISTS pledge_receipt (
+    campfire_payment_id  BIGINT PRIMARY KEY,
+    donation_id          INTEGER NOT NULL UNIQUE,
+    pledge_id            INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);

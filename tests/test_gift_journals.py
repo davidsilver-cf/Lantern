@@ -184,4 +184,4 @@ def test_stock_gift_has_nothing_to_move(conn):
                        (donor, funds["101"])).fetchone()[0]
     conn.execute("UPDATE gift SET donation_id = id WHERE id = %s", (gid,))
     gifts = gift_journals.donation_rows(conn, gid)
-    assert "nothing to move" in gift_journals.transfer_blocker(gifts, gift_journals.build_entry(conn, gid))
+    assert "nothing to move" in gift_journals.transfer_blocker(conn, gifts, gift_journals.build_entry(conn, gid))

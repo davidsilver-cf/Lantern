@@ -23,7 +23,7 @@
 <div class="tabpane" id="pane-don">
 <p class="chart-sub">Gifts received, with their receipts.</p>
 {% if tx.donations %}<table data-paged><tr><th>Date</th><th>Donor</th>{% if by_fund %}<th>Fund</th>{% endif %}<th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
-{% for g in tx.donations %}<tr data-date="{{ g.gift_date }}"><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td>{% if by_fund %}<td><a href="/funds/{{ g.fund_id }}">{{ g.fund }}</a></td>{% endif %}<td>{{ METHODS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}
+{% for g in tx.donations %}<tr data-date="{{ g.gift_date }}"><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td>{% if by_fund %}<td><a href="/funds/{{ g.fund_id }}">{{ g.fund }}</a></td>{% endif %}<td>{{ METHOD_LABELS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}
 <tr class="total"><td colspan="{{ 5 if by_fund else 4 }}">Total</td><td class="num">{{ tx.donations|sum(attribute='amount')|money }}</td><td></td></tr></table>
 {% else %}<p class="muted">No donations yet.</p>{% endif %}</div>
 

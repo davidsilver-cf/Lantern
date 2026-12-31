@@ -24,7 +24,7 @@ from . import pledges as pledge_math
 from . import allocations, charts
 from . import customers as cust
 from . import fund_allocations, gift_journals
-from . import pledge_contracts, pledge_edit, pledge_invoices, pledge_journals, pledge_rates, pledge_split
+from . import pledge_contracts, pledge_edit, pledge_invoices, pledge_journals, pledge_payments, pledge_rates, pledge_split
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -44,7 +44,8 @@ RESTRICTIONS = {
     "board": "Board-designated",
     "pass_through": "Pass-through",
 }
-METHODS = {"check": "Check", "wire": "Wire", "stock": "Stock", "cash": "Cash"}
+METHODS = {"check": "Check", "wire": "Wire", "stock": "Stock", "cash": "Cash"}  # what the gift form offers
+METHOD_LABELS = {**METHODS, "invoice": "Paid by invoice"}  # invoice: recorded from a Campfire invoice payment
 FREQUENCIES = {"annual": "Annual", "quarterly": "Quarterly", "monthly": "Monthly"}
 DONOR_KINDS = {"individual": "Individual", "household": "Household", "organization": "Organization"}
 VALUATION_FREQ = {"monthly": "Monthly", "quarterly": "Quarterly"}
@@ -109,7 +110,7 @@ def mixpct(value) -> str:
 TEMPLATES.env.filters["mixpct"] = mixpct
 TEMPLATES.env.globals.update(
     invoice_url=pledge_invoices.invoice_url, contract_url=pledge_invoices.contract_url,
-    RESTRICTIONS=RESTRICTIONS, DONOR_RESTRICTIONS=restrictions.CHOICES, GIFT_RESTRICTIONS=restrictions.LABELS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS, UNDERWATER_RULES=spending.UNDERWATER_RULES,
+    RESTRICTIONS=RESTRICTIONS, DONOR_RESTRICTIONS=restrictions.CHOICES, GIFT_RESTRICTIONS=restrictions.LABELS, METHODS=METHODS, METHOD_LABELS=METHOD_LABELS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS, UNDERWATER_RULES=spending.UNDERWATER_RULES,
     FEE_MODES=spending.FEE_MODES, UNDERWATER_RESTRICTIONS=spending.UNDERWATER_RESTRICTIONS,
     FREQUENCIES=FREQUENCIES, VALUATION_FREQ=VALUATION_FREQ, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
     STATEMENT_LABELS=stmt.LABELS, STATEMENT_TARGET=STATEMENT_TARGET,
@@ -942,6 +943,31 @@ def parse_gift_lines(lines: list[tuple[str, str]]) -> list[tuple[int, Decimal]]:
     return out
 
 
+def save_donation(conn, *, donor_id: int, lines: list[tuple[int, Decimal]], pledge_id: int | None, when: date,
+                  method: str, reference: str | None, classes: dict[int, str], restriction_note: str | None,
+                  mixes: dict[int, dict[int, Decimal]], custom: bool, stock_symbol: str | None = None,
+                  shares: Decimal | None = None, memo: str | None = None, allocation_id: int | None = None) -> int:
+    """Save one donation: a gift row per fund, one receipt, each split into its pools. Returns its id."""
+    donation_id = None
+    for fund_id, value in lines:
+        gift_id = conn.execute("""
+            INSERT INTO gift (donor_id, fund_id, pledge_id, gift_date, amount, method, reference,
+                              stock_symbol, stock_shares, memo, donation_id, allocation_id,
+                              restriction, restriction_note)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+        """, (donor_id, fund_id, pledge_id, when, value, method, reference, stock_symbol, shares, memo,
+              donation_id, allocation_id, classes[fund_id], restriction_note)).fetchone()[0]
+        if donation_id is None:
+            donation_id = gift_id
+            conn.execute("UPDATE gift SET donation_id = id, receipt_number = %s WHERE id = %s",
+                         (f"R-{when.year}-{gift_id:05d}", gift_id))
+        else:
+            conn.execute("UPDATE gift SET receipt_number = (SELECT receipt_number FROM gift WHERE id = %s) "
+                         "WHERE id = %s", (donation_id, gift_id))
+        allocations.set_gift_slices(conn, gift_id, value, mixes[fund_id], custom)
+    return donation_id
+
+
 def gift_new(
     request: Request, raw: dict, donor_id: int, lines: list[tuple[str, str]],
     gift_date: str = "", method: str = "", reference: str = "", stock_symbol: str = "",
@@ -1000,25 +1026,21 @@ def gift_new(
         if alloc and not rows(conn, "SELECT 1 FROM fund_allocation WHERE id = %s AND (donor_id IS NULL OR donor_id = %s)",
                               (alloc, donor_id)):
             alloc = None
-        donation_id = None
-        for fund_id, value in parsed:
-            gift_id = conn.execute("""
-                INSERT INTO gift (donor_id, fund_id, pledge_id, gift_date, amount, method, reference,
-                                  stock_symbol, stock_shares, memo, donation_id, allocation_id,
-                                  restriction, restriction_note)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
-            """, (donor_id, fund_id, pledge, when, value, method, reference.strip() or None,
-                  stock_symbol.strip().upper() or None, shares, memo.strip() or None, donation_id, alloc,
-                  classes[fund_id], r_note)).fetchone()[0]
-            if donation_id is None:
-                donation_id = gift_id
-                conn.execute("UPDATE gift SET donation_id = id, receipt_number = %s WHERE id = %s",
-                             (f"R-{when.year}-{gift_id:05d}", gift_id))
-            else:
-                conn.execute("UPDATE gift SET receipt_number = (SELECT receipt_number FROM gift WHERE id = %s) "
-                             "WHERE id = %s", (donation_id, gift_id))
-            allocations.set_gift_slices(conn, gift_id, value, custom_mix if custom else mixes[fund_id], custom)
+        donation_id = save_donation(
+            conn, donor_id=donor_id, lines=parsed, pledge_id=pledge, when=when, method=method,
+            reference=reference.strip() or None, stock_symbol=stock_symbol.strip().upper() or None, shares=shares,
+            memo=memo.strip() or None, allocation_id=alloc, classes=classes, restriction_note=r_note,
+            mixes={f: custom_mix if custom else mixes[f] for f, _ in parsed}, custom=custom)
     return RedirectResponse(f"/gifts/{donation_id}/receipt", status_code=303)
+
+
+@staff.post("/gifts/{gift_id}/invest/retry")
+def gift_invest_retry(request: Request, gift_id: int):
+    """Campfire never answered and staff checked the entry isn't there, so offer the button again."""
+    with db(request) as conn:
+        donation_id = one(conn, "SELECT donation_id FROM gift WHERE id = %s", (gift_id,))["donation_id"] or gift_id
+        gift_journals.retry_transfer(conn, donation_id)
+    return RedirectResponse(f"/gifts/{donation_id}/receipt#transfer", status_code=303)
 
 
 def connected_tenant_entity(conn):
@@ -1046,7 +1068,9 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
         entry = gift_journals.build_entry(conn, donation_id)
         why = gift_journals.blocker(lines)
         transfer = gift_journals.build_transfer(conn, donation_id)
-        transfer_why = gift_journals.transfer_blocker(lines, entry)
+        transfer_why = gift_journals.transfer_blocker(conn, lines, entry)
+        payment = pledge_payments.campfire_payment(conn, donation_id) if gift["pledge_id"] else None
+        late_pools = pledge_payments.late_pools(conn, donation_id)
         tenant, _ = connected_tenant_entity(conn)
         reclass = [{"gift": l, "blocked": restrictions.reclass_blocker(conn, l),
                     "entry": restrictions.build_reclass(conn, l, date.today())}
@@ -1062,7 +1086,7 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
                   entry=entry, blocked=why, connected=tenant is not None, post_error=post_error, posted=posted,
                   transfer=transfer, transfer_blocked=transfer_why, invest_error=invest_error, invested=invested,
                   today=date.today(), reclass=reclass, changes=changes, reclasses=reclasses,
-                  restrict_error=restrict_error, reclassed=reclassed)
+                  restrict_error=restrict_error, reclassed=reclassed, payment=payment, late_pools=late_pools)
 
 
 @staff.post("/gifts/{gift_id}/restriction")
@@ -1454,7 +1478,8 @@ def pledge_detail(request: Request, pledge_id: int):
             WHERE p.id = %s
         """, (pledge_id,))
         sched = rows(conn, "SELECT * FROM pledge_installment WHERE pledge_id = %s ORDER BY seq", (pledge_id,))
-        payments = rows(conn, "SELECT * FROM gift WHERE pledge_id = %s ORDER BY gift_date", (pledge_id,))
+        payments = pledge_payments.recorded(conn, pledge_id)
+        received = pledge_payments.received(conn, pledge_id)
         donor = one(conn, "SELECT campfire_customer_id, demo FROM donor WHERE id = %s", (pledge["donor_id"],))
         customer_id = donor["campfire_customer_id"]
         contracts = pledge_invoices.contracts_for(conn, int(customer_id)) if customer_id else []
@@ -1493,7 +1518,8 @@ def pledge_detail(request: Request, pledge_id: int):
     paid = sum((g["amount"] for g in payments), Decimal(0))
     return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, restriction_locked=restriction_locked, schedule=sched, line_class=line_class,
                   time_restricted=any(v.endswith("until paid") for v in line_class.values()),
-                  payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
+                  payments=payments, received={p["id"]: p for p in received},
+                  to_record=[p for p in received if not p["donation_id"]], paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
                   matched=matched, unmatched=unmatched, contract_ids=contract_ids,
                   contract_blocker=contract_blocker, split=split,
                   contract_name=pledge_contracts.contract_name(pc_info), default_name=pledge_contracts.default_name(pc_info),
@@ -1569,6 +1595,22 @@ def read_donor_invoices(conn, donor_id: int, back: str) -> RedirectResponse:
         return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
     note = f"Read {n} contract invoice{'s' if n != 1 else ''} from Campfire."
     return RedirectResponse(f"{back}?cf_note={quote(note)}", status_code=303)
+
+
+@staff.post("/pledges/{pledge_id}/payments/{payment_id}")
+def pledge_record_payment(request: Request, pledge_id: int, payment_id: int, match: str = Form(""), another: str = Form("")):
+    """Record a payment Campfire received on the pledge's invoice, or match it to one typed in by hand."""
+    try:
+        with db(request) as conn:
+            one(conn, "SELECT id FROM pledge WHERE id = %s", (pledge_id,))
+            if match:
+                donation_id = int(match) if match.isdigit() else 0
+                pledge_payments.match(conn, pledge_id, payment_id, donation_id)
+            else:
+                donation_id = pledge_payments.record(conn, pledge_id, payment_id, bool(another))
+    except ValueError as exc:
+        return RedirectResponse(f"/pledges/{pledge_id}?cf_error={quote(str(exc))}", status_code=303)
+    return RedirectResponse(f"/gifts/{donation_id}/receipt#transfer", status_code=303)
 
 
 @staff.post("/pledges/{pledge_id}/campfire-refresh")
@@ -1990,7 +2032,7 @@ def transactions(conn, fund_ids: list[int] | None = None, pool_id: int | None = 
     ledger = []
     for g in donations:
         ledger.append({"date": g["gift_date"], "kind": "Donation", "fund": g["fund"], "fund_id": g["fund_id"],
-                       "detail": f'{g["donor"]} · {METHODS[g["method"]].lower()} · receipt {g["receipt_number"]}',
+                       "detail": f'{g["donor"]} · {METHOD_LABELS[g["method"]].lower()} · receipt {g["receipt_number"]}',
                        "amount": g["amount"]})
     for a in contributions:
         pool_link = (a["pool_id"], a["valuation_id"])

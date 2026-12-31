@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% from "_letterhead.html" import head %}
+{% import "_campfire_links.html" as cfl with context %}
 {% block title %}Receipt {{ gift.receipt_number }}{% endblock %}
 {% block body %}
 <div class="head noprint"><div><h1>Gift receipt</h1><div class="sub">Print or save as PDF from your browser</div></div>
@@ -41,7 +42,7 @@
   {% for c in changes %}<tr><td>{{ c.changed_at.date() }}</td><td>{{ c.fund }}</td><td>{% if c.from_restriction != c.to_restriction %}{{ GIFT_RESTRICTIONS[c.from_restriction] }} to {{ GIFT_RESTRICTIONS[c.to_restriction]|lower }}{% else %}Wording updated{% endif %}</td><td>{{ c.reason }}</td></tr>{% endfor %}
   {% for c in reclasses %}<tr><td>{{ c.entry_date }}</td><td>{{ c.fund }}</td><td>Reclassified in Campfire to {{ GIFT_RESTRICTIONS[c.to_restriction]|lower }}</td><td><span class="badge ok">JE {{ c.campfire_je_id }}</span></td></tr>{% endfor %}</table>{% endif %}
 </div>
-<div class="panel noprint" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal for Campfire</h2>
+{% if not gift.pledge_id %}<div class="panel noprint" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal for Campfire</h2>
   <p class="muted" style="margin:0">One entry for the whole gift. {% if gift.method == 'stock' %}The shares go straight to Investments in pools.{% else %}The money sits in Gifts awaiting investment until it is moved into a pool.{% endif %} Every line carries the donor's Campfire customer and the fund, pool, restriction and Contribution tags; the Endowment Execution ID is <b>{{ entry.execution_id }}</b>.</p></div>
   <div>{% if entry.status == 'posted' %}<span class="badge ok">Posted · JE {{ entry.campfire_je_id }}</span>
   {% elif entry.status == 'posting' %}<span class="badge warn">Posting started; check Campfire before trying again</span>
@@ -54,19 +55,22 @@
   {% for l in entry.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ GIFT_RESTRICTIONS[l.restriction] }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
   <tr class="total"><td colspan="3">Total</td><td class="num">{{ entry.total|money }}</td><td class="num">{{ entry.total|money }}</td></tr></table></div>
 </div>
+{% endif %}
 {% if gift.method != 'stock' %}
 <div class="panel noprint" id="transfer" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Move into investments</h2>
-  <p class="muted" style="margin:0">When the money is invested, post this entry to move it from Gifts awaiting investment into the fund's pools. The fund and donor numbers already count the gift either way. The Endowment Execution ID is <b>{{ transfer.execution_id }}</b>.</p></div>
+  <p class="muted" style="margin:0">{% if gift.pledge_id %}{% if payment and payment.invoice_number %}Campfire received this on {{ cfl.invoice(payment) }} and booked it as cash, without a fund. {% endif %}Post this entry to move the cash into each fund's pools. The Pledge Receipts by Fund lines give the payment to its funds and total zero, and nothing goes to contributions, so revenue isn't counted twice.{% else %}When the money is invested, post this entry to move it from Gifts awaiting investment into the fund's pools.{% endif %} The fund and donor numbers already count {{ "it" if gift.pledge_id else "the gift" }} either way. The Endowment Execution ID is <b>{{ transfer.execution_id }}</b>.</p></div>
   <div>{% if transfer.status == 'posted' %}<span class="badge ok">Invested {{ transfer.date }} · JE {{ transfer.campfire_je_id }}</span>
   {% elif transfer.status == 'posting' %}<span class="badge warn">Posting started; check Campfire before trying again</span>
+  <form method="post" action="/gifts/{{ gift.id }}/invest/retry" style="margin-top:8px"><button class="btn ghost" data-busy="Working…">I checked: it isn't there</button></form>
   {% elif transfer_blocked %}<span class="badge">{{ transfer_blocked }}</span>
   {% elif connected %}<form method="post" action="/gifts/{{ gift.id }}/invest" class="inline"><label>Invested on <input type="date" name="invested_on" value="{{ today }}" min="{{ gift.gift_date }}" required></label> <button class="btn">Post to Campfire</button></form>
   {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
+  {% if late_pools %}<p class="notice" style="margin-top:12px">{% for p in late_pools %}<a href="/pools/{{ p.id }}">{{ p.name }}</a> was already valued through {{ p.period_end }}{{ "; " if not loop.last }}{% endfor %}, after this money's date of {{ gift.gift_date }}, so its value and shares leave this money out. To include it, delete that valuation and enter it again.</p>{% endif %}
   {% if invested %}<p class="notice" style="margin-top:12px">Posted to Campfire.</p>{% endif %}
   {% if invest_error %}<p class="error" style="margin-top:12px">{{ invest_error }}</p>{% endif %}
-  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-  {% for l in transfer.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
-  <tr class="total"><td colspan="2">Total</td><td class="num">{{ transfer.total|money }}</td><td class="num">{{ transfer.total|money }}</td></tr></table></div>
+  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Pool</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
+  {% for l in transfer.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.pool or "" }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
+  <tr class="total"><td colspan="3">Total</td><td class="num">{{ transfer.total|money }}</td><td class="num">{{ transfer.total|money }}</td></tr></table></div>
 </div>
 {% endif %}
 {% endblock %}

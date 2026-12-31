@@ -57,6 +57,6 @@
 {% include "_rollforward.html" %}
 <div class="panel"><h2>Giving history</h2>
 {% if gifts %}<table><tr><th>Date</th><th>Fund</th><th>Restriction</th><th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
-{% for g in gifts %}<tr><td>{{ g.gift_date }}</td><td>{{ g.fund }}</td><td>{{ GIFT_RESTRICTIONS[g.restriction] if g.restriction }}</td><td>{{ METHODS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
+{% for g in gifts %}<tr><td>{{ g.gift_date }}</td><td>{{ g.fund }}</td><td>{{ GIFT_RESTRICTIONS[g.restriction] if g.restriction }}</td><td>{{ METHOD_LABELS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No gifts yet.</p>{% endif %}</div>
 {% endblock %}
