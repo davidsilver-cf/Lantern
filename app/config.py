@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 
 CAMPFIRE_API_BASE = "https://api.meetcampfire.com"
+CAMPFIRE_APP_BASE = "https://app.meetcampfire.com/v2"
 AUTHORIZE_URL = f"{CAMPFIRE_API_BASE}/ca/oauth/authorize"
 TOKEN_URL = f"{CAMPFIRE_API_BASE}/ca/oauth/token"
 WHOAMI_PATH = "/users/api/get-user-permissions"

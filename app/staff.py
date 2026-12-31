@@ -108,6 +108,7 @@ def mixpct(value) -> str:
 
 TEMPLATES.env.filters["mixpct"] = mixpct
 TEMPLATES.env.globals.update(
+    invoice_url=pledge_invoices.invoice_url, contract_url=pledge_invoices.contract_url,
     RESTRICTIONS=RESTRICTIONS, DONOR_RESTRICTIONS=restrictions.CHOICES, GIFT_RESTRICTIONS=restrictions.LABELS, METHODS=METHODS, SPEND_UNITS=spending.UNITS, MONTHS=spending.MONTHS, UNDERWATER_RULES=spending.UNDERWATER_RULES,
     FEE_MODES=spending.FEE_MODES, UNDERWATER_RESTRICTIONS=spending.UNDERWATER_RESTRICTIONS,
     FREQUENCIES=FREQUENCIES, VALUATION_FREQ=VALUATION_FREQ, DONOR_KINDS=DONOR_KINDS, DIST_STATUS=DIST_STATUS,
@@ -817,7 +818,7 @@ def customers_refresh(request: Request, back: str = Form("/donors")):
 
 
 @staff.get("/donors/{donor_id}", response_class=HTMLResponse)
-def donor_detail(request: Request, donor_id: int, cf_error: str | None = None):
+def donor_detail(request: Request, donor_id: int, cf_error: str | None = None, cf_note: str | None = None):
     with db(request) as conn:
         donor = one(conn, "SELECT * FROM donor WHERE id = %s", (donor_id,))
         cc = customer_choices(conn)
@@ -834,6 +835,7 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None):
             FROM pledge p LEFT JOIN fund_allocation a ON a.id = p.allocation_id
             WHERE p.donor_id = %s ORDER BY p.pledge_date DESC, p.id DESC
         """, (donor_id,))
+        campfire = pledge_invoices.for_donor(conn, donor_id, donor["campfire_customer_id"])
         rf = rollforward_ctx(request, conn, "donor", donor_id, f"/donors/{donor_id}")
         allocs = [a for a in fund_allocations.records(conn, donor_id) if a["donor_id"] == donor_id]
     total = sum((g["amount"] for g in gifts), Decimal(0))
@@ -843,7 +845,8 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None):
                                     "Given", h=200) if years else None
     return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=gifts,
                   pledges=donor_pledges, total=total, years=years, year_chart=year_chart, rf=rf,
-                  cf_error=cf_error, cf_linked=linked[0] if linked else None, allocs=allocs, **cc)
+                  cf_error=cf_error, cf_note=cf_note, campfire=campfire, cf_linked=linked[0] if linked else None,
+                  allocs=allocs, **cc)
 
 
 # ---------- gifts ----------
@@ -1460,6 +1463,7 @@ def pledge_detail(request: Request, pledge_id: int):
         if pledge["campfire_contract_id"] and pledge["campfire_contract_id"] not in contract_ids:
             contract_ids.append(pledge["campfire_contract_id"])
         billed = pledge_invoices.for_contract(conn, contract_ids) if contract_ids else None
+        matched, unmatched = pledge_invoices.match_schedule(sched, billed["invoices"] if billed else [])
         contract_ids = list(dict.fromkeys(contract_ids))
         pc_info = pledge_contracts.load(conn, pledge_id)
         contract_blocker = pledge_contracts.blocker(pc_info)
@@ -1490,6 +1494,7 @@ def pledge_detail(request: Request, pledge_id: int):
     return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, restriction_locked=restriction_locked, schedule=sched, line_class=line_class,
                   time_restricted=any(v.endswith("until paid") for v in line_class.values()),
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
+                  matched=matched, unmatched=unmatched, contract_ids=contract_ids,
                   contract_blocker=contract_blocker, split=split,
                   contract_name=pledge_contracts.contract_name(pc_info), default_name=pledge_contracts.default_name(pc_info),
                   can_rename=pledge_contracts.can_rename(pc_info), old_contracts=old_contracts,
@@ -1545,29 +1550,38 @@ def pledge_post(request: Request, pledge_id: int):
     return RedirectResponse(f"{back}?cf_note={quote('Posted the pledge journal to Campfire.')}#journal", status_code=303)
 
 
-@staff.post("/pledges/{pledge_id}/campfire-refresh")
-def pledge_campfire_refresh(request: Request, pledge_id: int):
+def read_donor_invoices(conn, donor_id: int, back: str) -> RedirectResponse:
     """Read the donor's contract-linked invoices and payments from Campfire. Never writes there."""
     from .main import campfire_client  # main imports this module
     from . import oauth
 
-    with db(request) as conn:
-        pledge = one(conn, "SELECT id, donor_id FROM pledge WHERE id = %s", (pledge_id,))
-        donor = one(conn, "SELECT campfire_customer_id FROM donor WHERE id = %s", (pledge["donor_id"],))
-        back = f"/pledges/{pledge_id}"
-        if not donor["campfire_customer_id"]:
-            return RedirectResponse(f"{back}?cf_error={quote('Link the donor to a Campfire customer first.')}",
-                                    status_code=303)
-        tenant = campfire_tenant(conn)
-        if tenant is None:
-            return RedirectResponse(f"{back}?cf_error={quote('Connect Campfire first.')}", status_code=303)
-        try:
-            n = pledge_invoices.refresh(conn, campfire_client(tenant), tenant, int(donor["campfire_customer_id"]))
-            pledge_contracts.resolve_numbers(conn)
-        except (pledge_invoices.InvoiceError, oauth.OAuthError) as exc:
-            return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
+    donor = one(conn, "SELECT campfire_customer_id FROM donor WHERE id = %s", (donor_id,))
+    if not donor["campfire_customer_id"]:
+        return RedirectResponse(f"{back}?cf_error={quote('Link the donor to a Campfire customer first.')}",
+                                status_code=303)
+    tenant = campfire_tenant(conn)
+    if tenant is None:
+        return RedirectResponse(f"{back}?cf_error={quote('Connect Campfire first.')}", status_code=303)
+    try:
+        n = pledge_invoices.refresh(conn, campfire_client(tenant), tenant, int(donor["campfire_customer_id"]))
+        pledge_contracts.resolve_numbers(conn)
+    except (pledge_invoices.InvoiceError, oauth.OAuthError) as exc:
+        return RedirectResponse(f"{back}?cf_error={quote(str(exc))}", status_code=303)
     note = f"Read {n} contract invoice{'s' if n != 1 else ''} from Campfire."
     return RedirectResponse(f"{back}?cf_note={quote(note)}", status_code=303)
+
+
+@staff.post("/pledges/{pledge_id}/campfire-refresh")
+def pledge_campfire_refresh(request: Request, pledge_id: int):
+    with db(request) as conn:
+        pledge = one(conn, "SELECT donor_id FROM pledge WHERE id = %s", (pledge_id,))
+        return read_donor_invoices(conn, pledge["donor_id"], f"/pledges/{pledge_id}")
+
+
+@staff.post("/donors/{donor_id}/campfire-refresh")
+def donor_campfire_refresh(request: Request, donor_id: int):
+    with db(request) as conn:
+        return read_donor_invoices(conn, donor_id, f"/donors/{donor_id}")
 
 
 @staff.post("/pledges/{pledge_id}/campfire-contract")
