@@ -61,13 +61,43 @@ def _money(v) -> Decimal:
     return Decimal(str(v or 0)).quantize(Decimal("0.01"))
 
 
-def refresh(conn, client: CampfireClient, tenant_id: int, customer_id: int) -> int:
-    """Copy the customer's contract-linked invoices and their payments. Returns the invoice count."""
-    invoices = _pages(client, INVOICE_PATH, {"client": customer_id, "contract_linked": "true"}, "invoices:read")
+def known(conn, tenant_id: int, customer_id: int) -> dict[int, tuple]:
+    """What Lantern has saved for each of the customer's invoices, to spot what changed. The last
+    value says whether the saved payments already add up to what the invoice says was paid."""
+    return {r[0]: r[1:] for r in conn.execute("""
+        SELECT i.id, i.revenue_contract, i.contract_label, i.invoice_number, i.invoice_date, i.due_date,
+               i.total_amount, i.amount_paid, i.amount_due, i.status, i.paid_date,
+               i.amount_paid = coalesce((SELECT sum(p.amount) FROM campfire_invoice_payment p
+                                         WHERE p.invoice_id = i.id AND p.voided_date IS NULL), 0)
+        FROM campfire_invoice i WHERE i.tenant_id = %s AND i.client_id = %s
+    """, (tenant_id, customer_id)).fetchall()}
+
+
+def fetch(client: CampfireClient, customer_id: int, saved: dict[int, tuple] | None = None) -> tuple[list, dict]:
+    """The customer's contract-linked invoices, and payments by invoice id. Uses no database connection.
+    With what's saved, payments are only read for an invoice whose paid amount or date moved."""
+    invoices = [i for i in _pages(client, INVOICE_PATH, {"client": customer_id, "contract_linked": "true"},
+                                  "invoices:read") if not i.get("is_deleted")]
+    payments = {}
     for inv in invoices:
-        if inv.get("is_deleted"):
-            conn.execute("DELETE FROM campfire_invoice WHERE id = %s", (int(inv["id"]),))
+        iid, paid = int(inv["id"]), _money(inv.get("amount_paid"))
+        old = (saved or {}).get(iid)
+        if old and old[-1] and old[6] == paid and str(old[9] or "") == str(inv.get("paid_date") or ""):
             continue
+        if paid or inv.get("paid_date") or (old and old[6]):
+            payments[iid] = _pages(client, PAYMENT_PATH, {"invoice_id": iid}, "invoice_payments:read")
+    return invoices, payments
+
+
+def save(conn, tenant_id: int, customer_id: int, invoices: list[dict], payments: dict[int, list]) -> None:
+    """Make Lantern's copy match what was read. Invoices Campfire no longer lists are dropped."""
+    # Two pages open at once would otherwise update the same rows against each other.
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (customer_id,))
+    ids = [int(i["id"]) for i in invoices]
+    gone = [r[0] for r in conn.execute("DELETE FROM campfire_invoice WHERE tenant_id = %s AND client_id = %s "
+                                       "AND NOT id = ANY(%s) RETURNING id", (tenant_id, customer_id, ids)).fetchall()]
+    conn.execute("DELETE FROM campfire_invoice_payment WHERE invoice_id = ANY(%s)", (gone,))
+    for inv in invoices:
         number = inv.get("revenue_contract_number")
         name = inv.get("revenue_contract_name")
         label = " · ".join(str(x) for x in (number, name) if x) or None
@@ -85,16 +115,24 @@ def refresh(conn, client: CampfireClient, tenant_id: int, customer_id: int) -> i
               inv.get("invoice_date"), inv.get("due_date"), _money(inv.get("total_amount")),
               _money(inv.get("amount_paid")), _money(inv.get("amount_due")), inv.get("status"),
               inv.get("paid_date")))
-        if _money(inv.get("amount_paid")) or inv.get("paid_date"):
-            for p in _pages(client, PAYMENT_PATH, {"invoice_id": int(inv["id"])}, "invoice_payments:read"):
-                conn.execute("""
-                    INSERT INTO campfire_invoice_payment (id, invoice_id, amount, payment_date, payment_type, voided_date)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount, payment_date = EXCLUDED.payment_date,
-                        payment_type = EXCLUDED.payment_type, voided_date = EXCLUDED.voided_date, synced_at = now()
-                """, (int(p["id"]), int(inv["id"]), _money(p.get("amount")), p.get("payment_date"),
-                      p.get("payment_type"), p.get("voided_date")))
-    return len([i for i in invoices if not i.get("is_deleted")])
+    for invoice_id, found in payments.items():
+        for p in found:
+            conn.execute("""
+                INSERT INTO campfire_invoice_payment (id, invoice_id, amount, payment_date, payment_type, voided_date)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount, payment_date = EXCLUDED.payment_date,
+                    payment_type = EXCLUDED.payment_type, voided_date = EXCLUDED.voided_date, synced_at = now()
+            """, (int(p["id"]), invoice_id, _money(p.get("amount")), p.get("payment_date"),
+                  p.get("payment_type"), p.get("voided_date")))
+        conn.execute("DELETE FROM campfire_invoice_payment WHERE invoice_id = %s AND NOT id = ANY(%s)",
+                     (invoice_id, [int(p["id"]) for p in found]))
+
+
+def refresh(conn, client: CampfireClient, tenant_id: int, customer_id: int) -> int:
+    """Copy the customer's contract-linked invoices and all their payments. Returns the invoice count."""
+    invoices, payments = fetch(client, customer_id)
+    save(conn, tenant_id, customer_id, invoices, payments)
+    return len(invoices)
 
 
 def contracts_for(conn, customer_id: int) -> list[dict]:

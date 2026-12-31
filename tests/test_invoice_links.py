@@ -98,3 +98,67 @@ def test_donor_contracts_leave_out_other_donors_and_voided(app_client, monkeypat
     assert pi.for_donor(conn, donor, 25372277)["invoices"] == []
     assert pi.for_donor(conn, donor, None)["invoices"] == []
     assert web.get(f"/donors/{donor}").status_code == 200
+
+
+class Books:
+    """A Campfire whose invoices and payments a test can change between reads."""
+
+    def __init__(self):
+        self.invoices, self.payments, self.calls, self.status, self.exc = [], [], [], 200, None
+
+    def get(self, path, params=None):
+        self.calls.append(path)
+        if self.exc:
+            raise self.exc
+        found = self.invoices if path == pi.INVOICE_PATH else self.payments
+        return httpx.Response(self.status, json={"results": found, "next": None})
+
+
+def bill(id=1, paid="0.00", status="open", when=None, day="2026-12-22"):
+    return {"id": id, "invoice_number": f"INV-{id}", "revenue_contract": 16502, "revenue_contract_number": "CTR-0000002",
+            "invoice_date": day, "due_date": day, "total_amount": "100.00", "amount_paid": paid,
+            "amount_due": "100.00", "status": status, "paid_date": when}
+
+
+@needs_db
+def test_opening_a_page_reads_campfire_again(app_client, monkeypatch):  # noqa: F811
+    from app import main, staff
+
+    conn, web = app_client
+    pid = make_pledge(conn)
+    donor = conn.execute("SELECT donor_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0]
+    pc.link(conn, pid, CONTRACT)
+    sync = f"/donors/{donor}/campfire-sync"
+    assert sync not in web.get(f"/pledges/{pid}").text  # nothing to read until Campfire is connected
+    books = Books()
+    monkeypatch.setattr(main, "campfire_client", lambda tenant: books)
+    monkeypatch.setattr(staff, "campfire_tenant", lambda conn: 46933)
+    for page in (f"/pledges/{pid}", f"/donors/{donor}"):
+        assert sync in web.get(page).text and "/static/live.js" in web.get(page).text
+    assert books.calls == []  # the page itself never waits for Campfire
+
+    assert web.post(sync).json() == {"ok": True, "changed": False}
+    books.invoices = [bill()]
+    assert web.post(sync).json() == {"ok": True, "changed": True}
+    assert "INV-1" in web.get(f"/pledges/{pid}").text
+    assert web.post(sync).json()["changed"] is False
+
+    books.invoices = [bill(paid="100.00", status="paid", when="2026-12-30")]
+    books.payments = [{"id": 7, "amount": "100.00", "payment_date": "2026-12-30", "payment_type": "MANUAL", "voided_date": None}]
+    assert web.post(sync).json()["changed"] is True
+    assert conn.execute("SELECT amount FROM campfire_invoice_payment").fetchall() == [(Decimal("100.00"),)]
+    books.calls.clear()
+    assert web.post(sync).json()["changed"] is False and books.calls == [pi.INVOICE_PATH]  # payments already saved
+
+    books.invoices, books.payments = [bill()], [{"id": 7, "amount": "100.00", "voided_date": "2026-12-31"}]
+    assert web.post(sync).json()["changed"] is True  # payment voided
+    assert pi.for_contract(conn, 16502)["collected"] == 0
+
+    for exc, status, says in ((httpx.ReadTimeout("slow"), 200, "didn't answer"), (None, 403, "invoices:read")):
+        books.exc, books.status = exc, status
+        got = web.post(sync).json()
+        assert got["ok"] is False and says in got["error"]
+        assert "INV-1" in web.get(f"/pledges/{pid}").text  # what was saved stays
+
+    books.exc, books.status, books.invoices = None, 200, []  # deleted in Campfire
+    assert web.post(sync).json()["changed"] is True and pi.for_donor(conn, donor, 25372277)["invoices"] == []

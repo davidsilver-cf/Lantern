@@ -16,8 +16,9 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from . import pledges as pledge_math
@@ -621,6 +622,13 @@ def campfire_tenant(conn) -> int | None:
     return row[0]["tenant_id"] if row else None
 
 
+def sync_url(conn, donor: dict) -> str | None:
+    """Where the donor's and pledges' pages ask for a fresh read of invoices, when there's one to make."""
+    if donor["demo"] or not donor["campfire_customer_id"] or campfire_tenant(conn) is None:
+        return None
+    return f"/donors/{donor['id']}/campfire-sync"
+
+
 def customer_choices(conn) -> dict:
     """What the donor form and donor page need to offer Campfire customers."""
     tenant = campfire_tenant(conn)
@@ -836,6 +844,7 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None, c
             WHERE p.donor_id = %s ORDER BY p.pledge_date DESC, p.id DESC
         """, (donor_id,))
         campfire = pledge_invoices.for_donor(conn, donor_id, donor["campfire_customer_id"])
+        sync = sync_url(conn, donor)
         rf = rollforward_ctx(request, conn, "donor", donor_id, f"/donors/{donor_id}")
         allocs = [a for a in fund_allocations.records(conn, donor_id) if a["donor_id"] == donor_id]
     total = sum((g["amount"] for g in gifts), Decimal(0))
@@ -845,7 +854,7 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None, c
                                     "Given", h=200) if years else None
     return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=gifts,
                   pledges=donor_pledges, total=total, years=years, year_chart=year_chart, rf=rf,
-                  cf_error=cf_error, cf_note=cf_note, campfire=campfire, cf_linked=linked[0] if linked else None,
+                  cf_error=cf_error, cf_note=cf_note, campfire=campfire, sync=sync, cf_linked=linked[0] if linked else None,
                   allocs=allocs, **cc)
 
 
@@ -1455,7 +1464,8 @@ def pledge_detail(request: Request, pledge_id: int):
         """, (pledge_id,))
         sched = rows(conn, "SELECT * FROM pledge_installment WHERE pledge_id = %s ORDER BY seq", (pledge_id,))
         payments = rows(conn, "SELECT * FROM gift WHERE pledge_id = %s ORDER BY gift_date", (pledge_id,))
-        donor = one(conn, "SELECT campfire_customer_id, demo FROM donor WHERE id = %s", (pledge["donor_id"],))
+        donor = one(conn, "SELECT id, campfire_customer_id, demo FROM donor WHERE id = %s", (pledge["donor_id"],))
+        sync = sync_url(conn, donor)
         customer_id = donor["campfire_customer_id"]
         contracts = pledge_invoices.contracts_for(conn, int(customer_id)) if customer_id else []
         contract_ids = [r["campfire_contract_id"] for r in rows(
@@ -1494,7 +1504,7 @@ def pledge_detail(request: Request, pledge_id: int):
     return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, restriction_locked=restriction_locked, schedule=sched, line_class=line_class,
                   time_restricted=any(v.endswith("until paid") for v in line_class.values()),
                   payments=payments, paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
-                  matched=matched, unmatched=unmatched, contract_ids=contract_ids,
+                  sync=sync, matched=matched, unmatched=unmatched, contract_ids=contract_ids,
                   contract_blocker=contract_blocker, split=split,
                   contract_name=pledge_contracts.contract_name(pc_info), default_name=pledge_contracts.default_name(pc_info),
                   can_rename=pledge_contracts.can_rename(pc_info), old_contracts=old_contracts,
@@ -1582,6 +1592,36 @@ def pledge_campfire_refresh(request: Request, pledge_id: int):
 def donor_campfire_refresh(request: Request, donor_id: int):
     with db(request) as conn:
         return read_donor_invoices(conn, donor_id, f"/donors/{donor_id}")
+
+
+@staff.post("/donors/{donor_id}/campfire-sync")
+def donor_campfire_sync(request: Request, donor_id: int):
+    """The read a pledge or donor page makes each time it opens (Dave, 2026-12-31). The page shows
+    what's saved while this runs (static/live.js), so no database connection is held for Campfire."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    with db(request) as conn:
+        donor = one(conn, "SELECT campfire_customer_id, demo FROM donor WHERE id = %s", (donor_id,))
+        tenant, customer = campfire_tenant(conn), donor["campfire_customer_id"]
+        if tenant is None or not customer or donor["demo"]:
+            return JSONResponse({"ok": False, "error": "This donor isn't connected to Campfire."})
+        customer = int(customer)
+        before = pledge_invoices.known(conn, tenant, customer)
+    try:
+        found = pledge_invoices.fetch(campfire_client(tenant), customer, before)
+    except httpx.TransportError:
+        return JSONResponse({"ok": False, "error": "Campfire didn't answer."})
+    except (pledge_invoices.InvoiceError, oauth.OAuthError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)})
+    with db(request) as conn:
+        waiting = "SELECT count(*) FROM pledge WHERE campfire_contract_number IS NOT NULL AND campfire_contract_id IS NULL"
+        unresolved = conn.execute(waiting).fetchone()[0]
+        pledge_invoices.save(conn, tenant, customer, *found)
+        pledge_contracts.resolve_numbers(conn)
+        changed = (pledge_invoices.known(conn, tenant, customer) != before or bool(found[1])
+                   or conn.execute(waiting).fetchone()[0] != unresolved)
+    return JSONResponse({"ok": True, "changed": changed})
 
 
 @staff.post("/pledges/{pledge_id}/campfire-contract")
