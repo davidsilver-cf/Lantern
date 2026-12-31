@@ -13,11 +13,13 @@
 </div>
 <div class="grid cols-2">
 <div class="panel" id="schedule"><h2>Billing schedule</h2>
+<div id="live-schedule" data-live>
 <p class="muted">Lantern's schedule, used for present value.{% if billed %} Each payment links to its Campfire invoice once there is one.{% endif %}</p>
 <table><tr><th>#</th><th>Due</th><th class="num">Amount</th>{% if billed %}<th>Invoice</th>{% endif %}</tr>
 {% for r in schedule %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td>{% if billed %}<td>{% for i in matched.get(r.seq, []) %}{{ cfl.invoice(i) }} {{ cfl.status(i) }}{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">–</span>{% endfor %}</td>{% endif %}</tr>{% endfor %}</table>
 {% if unmatched %}<p class="notice" style="margin:12px 0 0">No payment above has the same date and amount as {% for i in unmatched %}{{ cfl.invoice(i) }} ({{ i.invoice_date }}, {{ i.total_amount|money }}){{ ", " if not loop.last }}{% endfor %}, so {{ "it isn't" if unmatched|length == 1 else "they aren't" }} linked to one.{% if not edit_blocker %} If the schedule is out of date, <a href="/pledges/{{ pledge.id }}/edit">edit the pledge</a>.{% endif %}</p>
-{% elif billed and not billed.synced %}<p class="hint" style="margin:12px 0 0">No invoices read yet. Use Read from Campfire below.</p>{% endif %}</div>
+{% elif billed and not billed.synced %}<p class="hint" style="margin:12px 0 0">No invoices read yet. Lantern looks each time this page opens.</p>{% endif %}</div>
+{% if billed %}{{ cfl.sync_status(sync, billed.synced) }}{% endif %}</div>
 <div><div class="panel"><h2>Where the money goes</h2>
 <p class="muted">{% if alloc_name %}From the allocation "{{ alloc_name }}". {% endif %}Each payment is split this way{% if own_mix %} and invested by this pledge's own pool mix{% else %} and follows each fund's default pool mix{% endif %}.</p>
 <table><tr><th>Fund</th><th>Restriction</th><th class="num">Share</th><th class="num">Pledged</th></tr>
@@ -51,8 +53,8 @@
   <label>Contract name <span class="hint">{% if contract_name == default_name %}Donor and pledge date. Type over it to use your own.{% else %}Your own name. Clear it to go back to "{{ default_name }}".{% endif %}</span>
   <span style="display:flex;gap:8px;align-items:center"><input name="contract_name" value="{{ contract_name }}" maxlength="200" style="max-width:460px">
   <button class="btn ghost" style="white-space:nowrap">Save name</button></span></label></form>{% endif %}
-{% if linked and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">{% if pledge.campfire_contract_id %}Contract {{ linked[0] }} in Campfire{% else %}Linked to {{ linked[0] }}{% endif %}</span>{% if contract_ids %} {{ cfl.contract(contract_ids[0], "Open in Campfire") }}{% endif %}</p>
-{% elif pledge.campfire_contract_error and not cf_error %}<p class="error" style="margin:0 0 14px">The last try didn't finish. {{ pledge.campfire_contract_error }}</p>{% endif %}
+<div id="live-contract" data-live>{% if linked and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">{% if pledge.campfire_contract_id %}Contract {{ linked[0] }} in Campfire{% else %}Linked to {{ linked[0] }}{% endif %}</span>{% if contract_ids %} {{ cfl.contract(contract_ids[0], "Open in Campfire") }}{% endif %}</p>
+{% elif pledge.campfire_contract_error and not cf_error %}<p class="error" style="margin:0 0 14px">The last try didn't finish. {{ pledge.campfire_contract_error }}</p>{% endif %}</div>
 {% if pledge.campfire_activation_note %}<p class="notice" style="margin:0 0 14px">Campfire says the contract can't be approved yet: {{ pledge.campfire_activation_note }}</p>{% endif %}
 {% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>
 {% else %}
@@ -96,14 +98,14 @@
 <div style="margin-top:10px">{{ link_form("Change") }}
 <form method="post" action="/pledges/{{ pledge.id }}/contract/remove" style="display:flex;gap:12px;align-items:center;margin:0">
   <button class="btn ghost" style="white-space:nowrap">Remove from this pledge</button>
-  <span class="muted">The pledge goes back to having no contract. Nothing is deleted in Campfire.{% if billed and billed.invoices %} <b>Campfire has already invoiced {{ billed.billed|money }} on it</b>, so a second contract could bill the donor twice.{% endif %}</span></form></div></details>
+  <span class="muted">The pledge goes back to having no contract. Nothing is deleted in Campfire.<span id="live-remove" data-live>{% if billed and billed.invoices %} <b>Campfire has already invoiced {{ billed.billed|money }} on it</b>, so a second contract could bill the donor twice.{% endif %}</span></span></form></div></details>
 {% else %}{{ link_form("Link") }}{% endif %}
 {% if retired_contracts %}<p class="notice" style="margin:0 0 14px">Replaced by one contract: delete Campfire contract{{ "s" if retired_contracts|length != 1 }} {{ retired_contracts|join(", ") }} in Campfire under Revenue if you haven't yet, so the pledge isn't billed twice.</p>{% endif %}
-<p class="muted">Campfire raises and collects the installment invoices. Lantern only reads them.
-{% if billed and billed.synced %}Last read {{ billed.synced.strftime("%b %-d, %Y") }}.{% endif %}</p>
+<p class="muted">Campfire raises and collects the installment invoices. Lantern only reads them, each time this page opens.</p>
 <form method="post" action="/pledges/{{ pledge.id }}/campfire-refresh" style="display:inline"><button class="btn ghost">Read from Campfire</button></form>
+<div id="live-invoices" data-live>
 {% if contracts %}
-<form method="post" action="/pledges/{{ pledge.id }}/contract" style="display:inline;margin-left:8px">
+<form method="post" action="/pledges/{{ pledge.id }}/contract" style="margin-top:10px">
   <label style="display:inline">Billed by
   <select name="contract" style="width:auto;display:inline-block" onchange="this.form.requestSubmit()"><option value="" disabled {{ "selected" if not pledge.campfire_contract_id }}>Pick the contract</option>
   {% for c in contracts %}<option value="{{ c.id }}" {% if pledge.campfire_contract_id == c.id %}selected{% endif %}>{{ c.label or ("Contract " ~ c.id) }} · {{ c.invoices }} invoice{{ "s" if c.invoices != 1 }} · {{ c.billed|money }}</option>{% endfor %}
@@ -126,6 +128,8 @@
 {% else %}<p class="muted">None yet.</p>{% endif %}</div>
 </div>
 {% endif %}
+</div>
+{{ cfl.sync_status(sync, billed.synced if billed else None) }}
 {% endif %}
 </div>
 <div class="panel" id="delete" style="margin-top:18px"><h2>Edit or delete</h2>
@@ -134,6 +138,6 @@
 {% else %}<details><summary style="cursor:pointer">Delete this pledge</summary>
 <form method="post" action="/pledges/{{ pledge.id }}/delete" style="display:flex;gap:12px;align-items:center;margin:10px 0 0">
   <button class="btn" style="white-space:nowrap">Delete pledge</button>
-  <span class="muted">Deletes the {{ pledge.total_amount|money }} pledge and its schedule from Lantern. This can't be undone.{% if linked %} Contract {{ linked|join(", ") }} stays in Campfire{% if billed and billed.invoices %}, which has already invoiced {{ billed.billed|money }}{% endif %}; end or delete it there.{% endif %}</span></form></details>{% endif %}
+  <span class="muted">Deletes the {{ pledge.total_amount|money }} pledge and its schedule from Lantern. This can't be undone.{% if linked %} Contract {{ linked|join(", ") }} stays in Campfire<span id="live-delete" data-live>{% if billed and billed.invoices %}, which has already invoiced {{ billed.billed|money }}{% endif %}</span>; end or delete it there.{% endif %}</span></form></details>{% endif %}
 </div>
 {% endblock %}

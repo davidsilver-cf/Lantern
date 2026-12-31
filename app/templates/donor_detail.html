@@ -31,13 +31,16 @@
 <td>{% if p.status != 'active' %}<span class="badge">{{ p.status|capitalize }}</span>{% elif p.paid >= p.total_amount %}<span class="badge ok">Paid in full</span>{% elif p.paid %}<span class="badge accent">Partly paid</span>{% else %}<span class="badge">Open</span>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No pledges.</p>{% endif %}</div>
 </div>
-{% if not donor.demo %}<div class="panel" id="campfire"><h2>Contracts and invoices</h2><div class="chart-sub">From Campfire, which bills this donor's pledges. Links open in Campfire.{% if campfire.synced %} Last read {{ campfire.synced.strftime("%b %-d, %Y") }}.{% endif %}</div>
+{% if not donor.demo %}<div class="panel" id="campfire"><h2>Contracts and invoices</h2><div class="chart-sub">From Campfire, which bills this donor's pledges. Links open in Campfire.</div>
+<div id="live-campfire" data-live>
 {% if campfire.contracts %}<table><tr><th>Contract</th><th>Pledge</th><th class="num">Invoices</th><th class="num">Invoiced</th><th class="num">Paid</th></tr>
 {% for c in campfire.contracts %}<tr><td>{{ cfl.contract(c.id, c.label) }}</td><td>{% for p in c.pledges %}<a href="/pledges/{{ p.id }}">{{ p.pledge_date }}</a>{{ ", " if not loop.last }}{% else %}<span class="muted">Not linked to a pledge</span>{% endfor %}</td><td class="num">{{ c.invoices }}</td><td class="num">{{ c.billed|money }}</td><td class="num">{{ c.paid|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No contracts yet.</p>{% endif %}
 {% if campfire.invoices %}<table style="margin-top:16px"><tr><th>Invoice</th><th>Date</th><th>Due</th><th class="num">Amount</th><th class="num">Paid</th><th>Status</th></tr>
 {% for i in campfire.invoices %}<tr><td>{{ cfl.invoice(i) }}</td><td>{{ i.invoice_date }}</td><td>{{ i.due_date or "" }}</td><td class="num">{{ i.total_amount|money }}</td><td class="num">{{ i.amount_paid|money }}</td><td>{{ cfl.status(i) }}</td></tr>{% endfor %}</table>
-{% elif campfire.contracts %}<p class="muted" style="margin:12px 0 0">No invoices read yet.</p>{% endif %}
+{% elif campfire.contracts %}<p class="muted" style="margin:12px 0 0">No invoices yet.</p>{% endif %}
+</div>
+{{ cfl.sync_status(sync, campfire.synced) }}
 {% if donor.campfire_customer_id %}<form method="post" action="/donors/{{ donor.id }}/campfire-refresh" style="margin:14px 0 0"><button class="btn ghost">Read from Campfire</button></form>
 {% else %}<p class="hint" style="margin:10px 0 0">Link the donor to a Campfire customer to read their invoices.</p>{% endif %}</div>{% endif %}
 <div class="panel"><h2>Allocations</h2><div class="chart-sub">Saved splits across funds for this donor's gifts. The default fills in when you record a gift.</div>

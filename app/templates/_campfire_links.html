@@ -1,3 +1,4 @@
 {% macro invoice(i) %}<a href="{{ invoice_url(i.id) }}" target="_blank" rel="noopener" title="Open in Campfire">{{ i.invoice_number or i.id }}</a>{% endmacro %}
 {% macro contract(id, label) %}{% if id %}<a href="{{ contract_url(id) }}" target="_blank" rel="noopener" title="Open in Campfire">{{ label }}</a>{% else %}{{ label }}{% endif %}{% endmacro %}
 {% macro status(i) %}{% set s = (i.status or "")|lower %}{% if s %}<span class="badge{{ ' ok' if s == 'paid' else ' warn' if s == 'past_due' }}">{{ s|replace("_", " ")|capitalize }}</span>{% endif %}{% endmacro %}
+{% macro sync_status(url, synced) %}{% if url %}<p class="hint" data-sync="{{ url }}"{% if synced %} data-last="{{ synced.strftime("%b %-d, %Y") }}"{% endif %} role="status" style="margin:12px 0 0">{% if synced %}Last read from Campfire {{ synced.strftime("%b %-d, %Y") }}.{% endif %}</p>{% endif %}{% endmacro %}
