@@ -59,6 +59,7 @@ ACCOUNT_ROLES = [
     # role, section, label, what posts here, Campfire account type, suggested number, suggested name
     ("cash", "Assets", "Endowment cash", "Gifts received and distributions paid", "Asset", "10100", "Cash - Endowment"),
     ("suspense", "Assets", "Gifts awaiting investment", "Gifts received and not yet moved into a pool (suspense)", "Asset", "10500", "Gifts Awaiting Investment"),
+    ("pledge_receipts", "Assets", "Pledge receipts by fund", "Gives each pledge payment to its funds when it is invested, since Campfire books the payment without a fund. Always totals zero", "Asset", "12100", "Pledge Receipts by Fund"),
     ("pledges_receivable", "Assets", "Pledges receivable", "Pledge installments not yet paid (from the pledge contract's invoices)", "Asset", "12500", "Pledges Receivable"),
     ("pledge_discount", "Assets", "Discount on pledges", "Present-value discount on pledges due after one year (contra asset)", "Asset", "12510", "Discount on Pledges Receivable"),
     ("investments", "Assets", "Investments in pools", "Each fund's value in its pool: contributions, gains and losses, fees", "Asset", "14000", "Investments in Pools"),

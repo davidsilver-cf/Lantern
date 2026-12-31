@@ -99,7 +99,8 @@ def change_gift(conn, gift_id: int, to: str, note: str, reason: str) -> None:
 
 
 def change_pledge(conn, pledge_id: int, choice: str, note: str) -> None:
-    """Update a pledge whose journal isn't in Campfire yet, and the payments recorded on it."""
+    """Update a pledge whose journal isn't in Campfire yet, and the payments recorded on it.
+    A payment already invested in Campfire keeps the restriction it was posted with."""
     if why := pledge_locked(conn, pledge_id):
         raise ValueError(why)
     chosen = None if choice == "fund" else parse(choice)
@@ -110,7 +111,8 @@ def change_pledge(conn, pledge_id: int, choice: str, note: str) -> None:
                                                                 ELSE coalesce(%s::text, f.restriction) END
                     FROM fund f WHERE f.id = pf.fund_id AND pf.pledge_id = %s""", (PASS_THROUGH, chosen, pledge_id))
     conn.execute("""UPDATE gift g SET restriction = pf.restriction, restriction_note = %s FROM pledge_fund pf
-                    WHERE g.pledge_id = %s AND pf.pledge_id = g.pledge_id AND pf.fund_id = g.fund_id""",
+                    WHERE g.pledge_id = %s AND pf.pledge_id = g.pledge_id AND pf.fund_id = g.fund_id
+                      AND NOT EXISTS (SELECT 1 FROM gift_transfer t WHERE t.donation_id = coalesce(g.donation_id, g.id))""",
                  (note.strip() or None, pledge_id))
 
 

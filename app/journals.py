@@ -47,7 +47,7 @@ class JournalError(Exception):
 
 @dataclass
 class Line:
-    fund_id: int
+    fund_id: int | None  # None: money Campfire holds under no fund
     fund: str
     role: str
     account_number: str
@@ -56,6 +56,7 @@ class Line:
     credit: Decimal
     tags: list[int]
     restriction: str | None = None  # the net asset class, where a page shows it
+    pool: str | None = None  # the pool, where a page shows it
 
 
 @dataclass

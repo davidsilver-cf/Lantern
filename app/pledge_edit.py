@@ -98,7 +98,8 @@ def save(conn, pledge_id: int, values: dict, schedule: list, pcts, mix, classes:
     pledge_split.save(conn, pledge_id, pcts, mix, classes)
     # Payments already recorded keep their funds, and carry the pledge's restriction (as change_pledge).
     conn.execute("""UPDATE gift g SET restriction = pf.restriction, restriction_note = %s FROM pledge_fund pf
-                    WHERE g.pledge_id = %s AND pf.pledge_id = g.pledge_id AND pf.fund_id = g.fund_id""",
+                    WHERE g.pledge_id = %s AND pf.pledge_id = g.pledge_id AND pf.fund_id = g.fund_id
+                      AND NOT EXISTS (SELECT 1 FROM gift_transfer t WHERE t.donation_id = coalesce(g.donation_id, g.id))""",
                  (values["restriction_note"], pledge_id))
     made = set(p["made"].values())
     if made:  # one contract covers every fund, including one added now

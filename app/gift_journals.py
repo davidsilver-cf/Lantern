@@ -13,6 +13,9 @@ When the money is invested, a second entry (the transfer, also on a button) move
 
     invested            Dr Investments in pools (per pool slice)  Cr Gifts awaiting investment (per fund)
 
+A pledge payment has no journal here (Campfire's invoice booked it), but it has this second
+entry, from cash instead of suspense: see app/pledge_payments.py.
+
 The transfer only moves money between balance sheet accounts. Lantern's fund and
 donor numbers already count the gift from its gift date, invested or not.
 
@@ -28,6 +31,9 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import httpx
+
+from . import pledge_payments
 from .campfire import CampfireClient
 from .journals import CENT, JE_PATH, Entry, JournalError, Line, resolve_accounts
 from .posting import line_tags
@@ -56,14 +62,14 @@ def donation_rows(conn, donation_id: int) -> list[dict]:
     return found
 
 
-def blocker(gifts: list[dict]) -> str | None:
-    """Why this donation can't post, or None."""
+def blocker(gifts: list[dict], transfer: bool = False) -> str | None:
+    """Why this donation (or its move into investments) can't post, or None."""
     if not gifts:
         return "No such gift."
     lead = gifts[0]
     if lead["demo"]:
         return "Sample gifts never post to Campfire."
-    if any(g["pledge_id"] for g in gifts):
+    if not transfer and any(g["pledge_id"] for g in gifts):
         return "Pledge payments are collected through the pledge's Campfire invoices, so Lantern doesn't post them."
     if not lead["campfire_customer_id"]:
         return "Link the donor to a Campfire customer first, on the donor's page."
@@ -175,19 +181,21 @@ def post(conn, client: CampfireClient, donation_id: int, campfire_accounts: list
 
 # ---------- moving the money from suspense into the pools ----------
 
-def transfer_blocker(gifts: list[dict], gift_entry: Entry) -> str | None:
+def transfer_blocker(conn, gifts: list[dict], gift_entry: Entry) -> str | None:
     """Why the donation's investment transfer can't post, or None."""
-    if why := blocker(gifts):
+    if why := blocker(gifts, transfer=True):
         return why
     if gifts[0]["method"] == "stock":
         return "Stock gifts go straight to Investments, so there is nothing to move."
+    if gifts[0]["pledge_id"]:
+        return pledge_payments.invest_blocker(conn, gifts)
     if gift_entry.status != "posted":
         return "Post the gift's journal first."
     return None
 
 
 def build_transfer(conn, donation_id: int, invested_on: date | None = None) -> Entry:
-    from .staff import rows
+    from .staff import pool_accounts, rows
 
     gifts = donation_rows(conn, donation_id)
     if not gifts:
@@ -200,19 +208,33 @@ def build_transfer(conn, donation_id: int, invested_on: date | None = None) -> E
     act = act[0] if act else {"name": "Contribution", "campfire_tag_id": None}
     act_tags = [act["campfire_tag_id"]] if act["campfire_tag_id"] else []
     e = Entry(PROCESS, act["name"], act["campfire_tag_id"], when,
-              f'Invest gift from {lead["donor"]}, receipt {lead["receipt_number"]}', f"gift-{donation_id}-invest")
+              f'Invest {"pledge payment" if lead["pledge_id"] else "gift"} from {lead["donor"]}, receipt {lead["receipt_number"]}', f"gift-{donation_id}-invest")
 
-    def add(g, role, debit, credit, tags):
+    def add(g, role, debit, credit, tags, slice_=None):
         acct = roles[role]
+        if slice_ and slice_["pool_id"]:  # a pool can have its own investments account, which its valuations use
+            acct = next(a for a in pool_accounts(conn, slice_["pool_id"]) if a["role"] == role)
         e.lines.append(Line(g["fund_id"], g["fund"], role, acct["number"] or "", acct["name"] or "",
-                            debit, credit, tags))
+                            debit, credit, tags, pool=slice_["pool"] if slice_ else None))
 
+    zero, total = Decimal(0), sum((Decimal(g["amount"]).quantize(CENT) for g in gifts), Decimal(0))
+    no_fund = {"fund_id": None, "fund": "No fund"}  # as Campfire booked the payment
     for g in gifts:
-        slices = rows(conn, "SELECT pool_id, amount FROM gift_pool WHERE gift_id = %s ORDER BY amount DESC, pool_id",
-                      (g["id"],)) or [{"pool_id": None, "amount": g["amount"]}]
+        slices = rows(conn, """SELECT gp.pool_id, gp.amount, p.name AS pool FROM gift_pool gp JOIN pool p ON p.id = gp.pool_id
+                               WHERE gp.gift_id = %s ORDER BY gp.amount DESC, gp.pool_id""",
+                      (g["id"],)) or [{"pool_id": None, "amount": g["amount"], "pool": None}]
         for s in slices:
-            add(g, "investments", Decimal(s["amount"]).quantize(CENT), Decimal(0),
-                line_tags(conn, g["fund_id"], s["pool_id"], restriction=g["booked"] or g["restriction"]) + act_tags)
+            if amount := Decimal(s["amount"]).quantize(CENT):
+                add(g, "investments", amount, zero, line_tags(
+                    conn, g["fund_id"], s["pool_id"], restriction=g["booked"] or g["restriction"]) + act_tags, s)
+    if lead["pledge_id"]:
+        add(no_fund, "cash", zero, total, [])
+        add(no_fund, "pledge_receipts", total, zero, [])
+    for g in gifts:
+        if lead["pledge_id"]:
+            add(g, "pledge_receipts", zero, Decimal(g["amount"]).quantize(CENT), line_tags(
+                conn, g["fund_id"], with_pool=False, restriction=pledge_payments.receivable_class(g)) + act_tags)
+            continue
         add(g, "suspense", Decimal(0), Decimal(g["amount"]).quantize(CENT),
             line_tags(conn, g["fund_id"], with_pool=False, restriction=g["booked"] or g["restriction"]) + act_tags)
     if done:
@@ -224,7 +246,7 @@ def post_transfer(conn, client: CampfireClient, donation_id: int, campfire_accou
                   invested_on: date) -> Entry:
     """Post the entry that moves the donation from suspense into its pools, once."""
     gifts = donation_rows(conn, donation_id)
-    if why := transfer_blocker(gifts, build_entry(conn, donation_id)):
+    if why := transfer_blocker(conn, gifts, build_entry(conn, donation_id)):
         raise NotPostable(why)
     if invested_on < gifts[0]["gift_date"]:
         raise NotPostable("The investment date can't be before the gift date.")
@@ -240,12 +262,28 @@ def post_transfer(conn, client: CampfireClient, donation_id: int, campfire_accou
     if claimed != 1:
         e.status = "posting"
         return e
-    resp = client.post(JE_PATH, json=payload(e, entity_id, ids, donation_id, int(gifts[0]["campfire_customer_id"]), "gi"))
+    conn.commit()  # keep the claim even if this request dies, so a second click can't post it again
+    try:
+        resp = client.post(JE_PATH, json=payload(e, entity_id, ids, donation_id, int(gifts[0]["campfire_customer_id"]), "gi"))
+    except httpx.ConnectError:  # nothing was sent
+        conn.execute("DELETE FROM gift_transfer WHERE donation_id = %s", (donation_id,))
+        raise JournalError("Lantern couldn't reach Campfire, so nothing was posted. Try again.") from None
+    except httpx.TransportError:
+        raise JournalError("Campfire didn't answer, so the entry may or may not be there. "
+                           "Check Campfire before trying again.") from None
     if resp.status_code in (200, 201):
         e.status, e.campfire_je_id = "posted", int(resp.json()["id"])
         conn.execute("UPDATE gift_transfer SET status = 'posted', campfire_je_id = %s, posted_at = now() "
                      "WHERE donation_id = %s", (e.campfire_je_id, donation_id))
+        if gifts[0]["pledge_id"]:  # its only entry from Lantern, so this is what makes it Posted in the lists
+            conn.execute("UPDATE gift SET campfire_je_id = %s WHERE coalesce(donation_id, id) = %s",
+                         (e.campfire_je_id, donation_id))
     else:
         e.status, e.error = "failed", f"Campfire returned {resp.status_code}: {resp.text[:300]}"
         conn.execute("DELETE FROM gift_transfer WHERE donation_id = %s", (donation_id,))
     return e
+
+
+def retry_transfer(conn, donation_id: int) -> None:
+    """Staff looked and the unanswered entry isn't in Campfire: let it be posted again."""
+    conn.execute("DELETE FROM gift_transfer WHERE donation_id = %s AND status = 'posting'", (donation_id,))
