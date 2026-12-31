@@ -579,3 +579,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS gift_reclass_one_posting ON gift_reclass (gift
 -- A contract set up by hand in Campfire, linked by its number (CTR-...) until Lantern sees
 -- its id on an invoice (Dave, 2026-12-30: apps can't create Revenue v2 contracts yet).
 ALTER TABLE pledge ADD COLUMN IF NOT EXISTS campfire_contract_number TEXT;
+
+-- Campfire's answer to "could this contract be approved now?" right after Lantern creates it.
+ALTER TABLE pledge ADD COLUMN IF NOT EXISTS campfire_activation_note TEXT;

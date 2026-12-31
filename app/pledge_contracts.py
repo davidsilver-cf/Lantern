@@ -17,8 +17,7 @@ A pledge sent before this as one contract per fund can be replaced by one contra
 
     POST /rev/api/v1/contracts   (nested lines; payment_term null = due on receipt)
 
-Campfire's docs don't show how to send a custom invoice schedule, so only even schedules
-(monthly, quarterly, annual) go through Lantern. Any other schedule is set up in Campfire.
+Uneven schedules go as a custom schedule (Campfire Revenue 2.0 API reference, Dec 2026).
 """
 
 from __future__ import annotations
@@ -84,15 +83,18 @@ def blocker(p: dict) -> str | None:
         return "Sample pledges are never sent to Campfire."
     if not p["campfire_customer_id"]:
         return "Link the donor to a Campfire customer first."
-    if not is_even(p):
-        return ("This pledge's payments aren't an even monthly, quarterly or annual schedule. Campfire's API "
-                "can't take a custom schedule yet, so create this contract in Campfire.")
     return None
 
 
 def service_end(p: dict) -> date:
-    months = pledge_math.MONTHS[p["frequency"]] * int(p["installments"])
-    return pledge_math.add_months(p["first_due"], months) - timedelta(days=1)
+    """The day before the next payment would fall due; for an uneven schedule, the last due date."""
+    if p["frequency"] in pledge_math.MONTHS:
+        months = pledge_math.MONTHS[p["frequency"]] * int(p["installments"])
+        end = pledge_math.add_months(p["first_due"], months) - timedelta(days=1)
+    else:
+        end = p["first_due"]
+    last = max((r["due_date"] for r in p.get("schedule") or []), default=end)
+    return max(end, last)
 
 
 def fund_label(conn, fund_id: int) -> str:
@@ -100,15 +102,31 @@ def fund_label(conn, fund_id: int) -> str:
     return f"{r['number']} {r['name']}"
 
 
+def _shares(p: dict) -> dict[int, list[tuple[date, Decimal]]]:
+    """Each fund's share of each installment, by the pledge's split: (due date, amount)."""
+    pcts = [(f["fund_id"], f["pct"]) for f in p["funds"]]
+    out: dict[int, list] = {f["fund_id"]: [] for f in p["funds"]}
+    for r in p["schedule"]:
+        for fund_id, a in fund_allocations.split(Decimal(r["amount"]), pcts):
+            out[fund_id].append((r["due_date"], a))
+    return out
+
+
 def payload(p: dict, amounts: dict, entity_id: int, product_id: int | None, tags: list[int],
             labels: dict, line_tags: dict | None = None) -> dict:
-    """One contract for the pledge, one line per fund."""
+    """One contract for the pledge, one line per fund. An even schedule bills at the pledge's
+    cadence; any other schedule is sent as a custom schedule: each installment's date, and each
+    fund's share of it on that fund's line (Campfire Revenue 2.0 API reference, Dec 2026)."""
     start, end = p["first_due"].isoformat(), service_end(p).isoformat()
     split = len(p["funds"]) > 1
-    lines = []
+    custom = not is_even(p)
+    shares = _shares(p) if custom else {}
+    lines, schedule = [], []
     for fund in p["funds"]:
-        amount = amounts[fund["fund_id"]]
+        key = f"fund-{fund['fund_id']}"
+        amount = sum((a for _, a in shares[fund["fund_id"]]), Decimal(0)) if custom else amounts[fund["fund_id"]]
         line = {
+            "key": key,
             "product_name": "Pledge installment",
             "description": f"Fund {labels[fund['fund_id']]}: {p['installments']} {p['frequency']} "
                            f"installment{'s' if p['installments'] != 1 else ''}"
@@ -116,7 +134,8 @@ def payload(p: dict, amounts: dict, entity_id: int, product_id: int | None, tags
                               if split else ""),
             "quantity": 1, "unit_price": float(amount), "transaction_price": float(amount),
             "service_start": start, "service_end": end,
-            "billing_cadence": CADENCE[p["frequency"]], "billing_timing": "ADVANCE", "net_terms": 0,
+            "billing_cadence": "CUSTOM" if custom else CADENCE[p["frequency"]], "billing_timing": "ADVANCE",
+            "net_terms": 0,
             # As on Dave's hand-made test contract CTR-0000001: unit price = the whole amount, which
             # Campfire spreads over the billing periods. A pledge isn't recurring revenue, so not MRR.
             "invoice_calculation": "FIXED_QUANTITY", "is_mrr": False,
@@ -124,20 +143,25 @@ def payload(p: dict, amounts: dict, entity_id: int, product_id: int | None, tags
         if product_id:
             line["product"] = product_id
         if line_tags:
-            # Campfire's contract screen shows tags per line (Dave, 2026-12-30), but its API docs
-            # don't list the field yet. Sent in the shape the contract's own tags take; if the API
-            # doesn't know it, it is ignored and the line still names its fund.
+            # Contract lines take tags (an array of tag ids) like the contract does.
             line["tags"] = line_tags[fund["fund_id"]]
         lines.append(line)
-    return {
+        for n, (due, a) in enumerate(shares.get(fund["fund_id"], []), 1):
+            schedule.append({"line_key": key, "ordinal": n, "invoice_date": due.isoformat(), "amount": float(a)})
+    body = {
         "name": f"Pledge {p['id']}: {p['donor']}",
         "status": "PENDING_REVIEW", "source": "MANUAL",
         "entity": entity_id, "client": int(p["campfire_customer_id"]), "tags": tags,
         "execution_date": p["pledge_date"].isoformat(), "service_start": start, "service_end": end,
         "currency": "USD", "payment_term": None, "renewal_behavior": "NONE",
         "crm_opportunity_id": f"lantern-pledge-{p['id']}",
+        # Unique per customer when set, so Campfire itself refuses a second contract for the pledge.
+        "custom_contract_id": f"lantern-pledge-{p['id']}",
         "lines": lines,
     }
+    if schedule:
+        body["custom_schedule"] = schedule
+    return body
 
 
 def contract_tags(conn, funds: list[dict]) -> list[int]:
@@ -178,9 +202,23 @@ def _send(conn, client: CampfireClient, p: dict, entity_id: int) -> int:
     elif resp.status_code not in (200, 201):
         err = f"Campfire returned {resp.status_code} for the contract: {resp.text[:300]}"
     else:
-        return int(resp.json()["id"])
+        made = resp.json()
+        cid = int(made["id"])
+        conn.execute("UPDATE pledge SET campfire_contract_number = %s, campfire_activation_note = %s WHERE id = %s",
+                     (made.get("contract_number"), activation_blocker(client, cid), p["id"]))
+        return cid
     conn.execute("UPDATE pledge SET campfire_contract_error = %s WHERE id = %s", (err, p["id"]))
     raise ContractError(err)
+
+
+def activation_blocker(client: CampfireClient, contract_id: int) -> str | None:
+    """Why Campfire would keep the new contract pending when someone approves it, or None.
+    GET /rev/api/v1/contracts/{id}/activation-check. Read only; a failed read is not an error."""
+    try:
+        resp = client.get(f"{CONTRACT_PATH}/{contract_id}/activation-check")
+        return (resp.json() or {}).get("blocker") if resp.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
 
 
 def _remember(conn, pledge_id: int, fund_ids: list[int], cid: int) -> None:
@@ -274,6 +312,9 @@ def setup_sheet(conn, pledge_id: int) -> dict:
         "lines": [{"description": l["description"], "amount": Decimal(str(l["transaction_price"])).quantize(Decimal("0.01")),
                    "cadence": l["billing_cadence"].replace("_", " ").title(), "tags": tag_names(conn, l["tags"])}
                   for l in body["lines"]],
+        "schedule": [{"fund": next(l["description"].split(":")[0] for l in body["lines"] if l["key"] == e["line_key"]),
+                      "date": e["invoice_date"], "amount": Decimal(str(e["amount"])).quantize(Decimal("0.01"))}
+                     for e in body.get("custom_schedule", [])],
     }
 
 
