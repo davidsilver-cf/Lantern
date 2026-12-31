@@ -33,6 +33,7 @@ from .campfire import CampfireClient
 from .pledge_journals import pledge_tags
 
 CONTRACT_PATH = "/rev/api/v1/contracts"
+NAME_MAX = 200
 CADENCE = {"monthly": "MONTHLY", "quarterly": "QUARTERLY", "annual": "ANNUAL"}
 
 
@@ -57,9 +58,51 @@ def load(conn, pledge_id: int) -> dict:
     p["funds"] = pledge_split.funds(conn, pledge_id)
     p["made"] = {r["fund_id"]: r["campfire_contract_id"] for r in _q(
         conn, "SELECT fund_id, campfire_contract_id FROM pledge_contract WHERE pledge_id = %s", (pledge_id,))}
+    # Earlier pledges that would get the same contract name. Matched on the donor's name, not the donor
+    # record, because two records can share a name.
+    p["same_day"] = _q(conn, """
+        SELECT count(*) AS n FROM pledge o JOIN donor d ON d.id = o.donor_id
+        WHERE d.name = %s AND o.pledge_date = %s AND o.id < %s AND d.demo = %s
+    """, (p["donor"], p["pledge_date"], pledge_id, p["demo"]))[0]["n"]
     p["schedule"] = _q(conn, "SELECT seq, due_date, amount FROM pledge_installment WHERE pledge_id = %s ORDER BY seq",
                        (pledge_id,))
     return p
+
+
+def default_name(p: dict) -> str:
+    """Donor and pledge date (Dave, 2026-12-31), since staff don't know the pledge number.
+    A donor's second pledge on the same day gets "(2)" at the end."""
+    name = f"{p['donor']} Pledge {p['pledge_date'].isoformat()}"
+    return f"{name} ({p['same_day'] + 1})" if p.get("same_day") else name
+
+
+def contract_name(p: dict) -> str:
+    """The contract's name in Campfire: the one staff typed, or the default."""
+    return p.get("contract_name") or default_name(p)
+
+
+def clean_name(text: str) -> str | None:
+    """A typed contract name on one line, or None for the default. Raises ValueError when too long."""
+    name = " ".join((text or "").split())
+    if len(name) > NAME_MAX:
+        raise ValueError(f"Keep the contract name to {NAME_MAX} characters")
+    return name or None
+
+
+def can_rename(p: dict) -> bool:
+    """The name is Lantern's to set until the pledge has its contract; after that it's changed in Campfire."""
+    return bool(old_contracts(p)) or not (p["campfire_contract_id"] or p["made"] or p.get("campfire_contract_number"))
+
+
+def rename(conn, pledge_id: int, text: str) -> None:
+    """Save staff's own contract name. Blank, or the default itself, goes back to the default."""
+    _lock(conn, pledge_id)
+    p = load(conn, pledge_id)
+    if not can_rename(p):
+        raise ValueError("This pledge already has its Campfire contract. Rename it in Campfire.")
+    name = clean_name(text)
+    conn.execute("UPDATE pledge SET contract_name = %s WHERE id = %s",
+                 (None if name == default_name(p) else name, pledge_id))
 
 
 def is_even(p: dict) -> bool:
@@ -149,7 +192,7 @@ def payload(p: dict, amounts: dict, entity_id: int, product_id: int | None, tags
         for n, (due, a) in enumerate(shares.get(fund["fund_id"], []), 1):
             schedule.append({"line_key": key, "ordinal": n, "invoice_date": due.isoformat(), "amount": float(a)})
     body = {
-        "name": f"Pledge {p['id']}: {p['donor']}",
+        "name": contract_name(p),
         "status": "PENDING_REVIEW", "source": "MANUAL",
         "entity": entity_id, "client": int(p["campfire_customer_id"]), "tags": tags,
         "execution_date": p["pledge_date"].isoformat(), "service_start": start, "service_end": end,

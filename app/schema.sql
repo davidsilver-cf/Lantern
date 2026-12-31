@@ -582,3 +582,5 @@ ALTER TABLE pledge ADD COLUMN IF NOT EXISTS campfire_contract_number TEXT;
 
 -- Campfire's answer to "could this contract be approved now?" right after Lantern creates it.
 ALTER TABLE pledge ADD COLUMN IF NOT EXISTS campfire_activation_note TEXT;
+-- Staff's own name for the pledge's Campfire contract; empty = donor and pledge date.
+ALTER TABLE pledge ADD COLUMN IF NOT EXISTS contract_name TEXT;

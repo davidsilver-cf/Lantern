@@ -174,3 +174,51 @@ def test_donor_pledge_status_and_no_allocation(app_client):
         assert status in tile()
     conn.execute("UPDATE pledge SET status = 'cancelled' WHERE id = %s", (pid,))
     assert "Cancelled" in tile()
+
+
+@needs_db
+def test_contract_name_on_the_new_pledge_form_and_pledge_page(app_client):
+    conn, client = app_client
+    fund = staff.rows(conn, "SELECT id FROM fund WHERE number = '101'")[0]["id"]
+    donor = conn.execute("INSERT INTO donor (name) VALUES ('Ellison') RETURNING id").fetchone()[0]
+    data = {**BASE, "donor_id": str(donor), "fund_id": str(fund)}
+    preview = client.post("/pledges/new", data={**data, "contract_name": "Ellison Library", "action": "preview"})
+    assert 'value="Ellison Library"' in preview.text  # kept between preview and save
+
+    named = client.post("/pledges/new", data={**data, "contract_name": "Ellison Library"}, follow_redirects=False)
+    assert 'value="Ellison Library"' in client.get(named.headers["location"]).text
+
+    plain = client.post("/pledges/new", data=data, follow_redirects=False).headers["location"]
+    assert 'value="Ellison Pledge 2026-12-22 (2)"' in client.get(plain).text
+    client.post(f"{plain}/contract-name", data={"contract_name": "Ellison Gym"})
+    assert 'value="Ellison Gym"' in client.get(plain).text
+    client.post(f"{plain}/contract", data={"contract": "CTR-0000009"})
+    assert 'name="contract_name"' not in client.get(plain).text
+    r = client.post(f"{plain}/contract-name", data={"contract_name": "Late"}, follow_redirects=False)
+    assert "cf_error" in r.headers["location"]
+
+
+@needs_db
+def test_a_typed_but_unsaved_contract_name_is_used_when_creating(app_client, monkeypatch):
+    import httpx
+    from app import main
+
+    conn, client = app_client
+    fund = staff.rows(conn, "SELECT id FROM fund WHERE number = '101'")[0]["id"]
+    donor = conn.execute("INSERT INTO donor (name, campfire_customer_id) VALUES ('Ellison', 7) RETURNING id").fetchone()[0]
+    page = client.post("/pledges/new", data={**BASE, "donor_id": str(donor), "fund_id": str(fund)},
+                       follow_redirects=False).headers["location"]
+    sent = []
+
+    class Fake:
+        def post(self, path, json=None):
+            sent.append(json)
+            return httpx.Response(201, json={"id": 4242})
+
+        def get(self, path, params=None):
+            return httpx.Response(200, json={})
+
+    monkeypatch.setattr(staff, "connected_tenant_entity", lambda conn: (1, 66745))
+    monkeypatch.setattr(main, "campfire_client", lambda tenant: Fake())
+    r = client.post(f"{page}/campfire-contract", data={"contract_name": "Ellison Gym"}, follow_redirects=False)
+    assert "cf_note" in r.headers["location"] and [b["name"] for b in sent] == ["Ellison Gym"]

@@ -268,3 +268,41 @@ def test_setup_sheet_and_linking_a_contract_made_by_hand(conn):
                         (pid,)).fetchone()[0] == 2
     assert pc.link(conn, pid, "") is None
     assert conn.execute("SELECT campfire_contract_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0] is None
+
+
+@needs_db
+def test_contract_is_named_by_donor_and_pledge_date(conn):
+    first = make_pledge(conn)
+    second = make_pledge(conn)  # same donor name, same day
+    other_day = make_pledge(conn)
+    conn.execute("UPDATE pledge SET pledge_date = '2026-12-01' WHERE id = %s", (other_day,))
+    names = []
+    for pid in (first, second, other_day):
+        client = FakeClient()
+        pc.create(conn, client, pid, 66745)
+        body = client.posts[0][1]
+        assert body["custom_contract_id"] == f"lantern-pledge-{pid}"  # still the duplicate guard
+        assert pc.setup_sheet(conn, pid)["name"] == body["name"]  # by hand and by API match
+        names.append(body["name"])
+    assert names == ["Silver Family Foundation Pledge 2026-12-22", "Silver Family Foundation Pledge 2026-12-22 (2)",
+                     "Silver Family Foundation Pledge 2026-12-01"]
+
+
+@needs_db
+def test_staff_can_override_the_contract_name_until_the_contract_exists(conn):
+    pid = make_pledge(conn)
+    default = "Silver Family Foundation Pledge 2026-12-22"
+    pc.rename(conn, pid, "  Silver   Library Campaign ")
+    assert pc.setup_sheet(conn, pid)["name"] == "Silver Library Campaign"
+    pc.rename(conn, pid, "")
+    assert pc.setup_sheet(conn, pid)["name"] == default
+    pc.rename(conn, pid, default)  # saving the default unchanged isn't an override
+    assert conn.execute("SELECT contract_name FROM pledge WHERE id = %s", (pid,)).fetchone()[0] is None
+    with pytest.raises(ValueError, match="200 characters"):
+        pc.rename(conn, pid, "x" * 201)
+    pc.rename(conn, pid, "Silver Library Campaign")
+    client = FakeClient()
+    pc.create(conn, client, pid, 66745)
+    assert client.posts[0][1]["name"] == "Silver Library Campaign"
+    with pytest.raises(ValueError, match="Rename it in Campfire"):
+        pc.rename(conn, pid, "Too late")
