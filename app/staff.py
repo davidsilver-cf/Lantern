@@ -24,7 +24,7 @@ from . import pledges as pledge_math
 from . import allocations, charts
 from . import customers as cust
 from . import fund_allocations, gift_journals
-from . import pledge_contracts, pledge_invoices, pledge_journals, pledge_rates, pledge_split
+from . import pledge_contracts, pledge_edit, pledge_invoices, pledge_journals, pledge_rates, pledge_split
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -1178,17 +1178,16 @@ def pledges(request: Request, status: str = ""):
         p["due"] = p["total_amount"] - p["paid"] if p["status"] == "active" else Decimal(0)
     if open_only:
         items = [p for p in items if p["due"]]
-    return render(request, "pledges.html", nav="pledges", pledges=items, open_only=open_only)
+    return render(request, "pledges.html", nav="pledges", pledges=items, open_only=open_only,
+                  cf_note=request.query_params.get("cf_note"))
 
 
 @staff.get("/pledges/new", response_class=HTMLResponse)
 def pledge_new_form(request: Request, donor_id: int | None = None):
     today = date.today().isoformat()
-    with db(request) as conn:
-        lists = pledge_form_lists(conn)
     form = {"donor_id": donor_id, "pledge_date": today, "first_due": today, "installments": "5",
             "frequency": "annual", "discount_rate": ""}
-    return render(request, "pledge_form.html", nav="pledges", form=form, preview=None, error=None, **lists)
+    return pledge_form_page(request, form, None)
 
 
 @staff.post("/pledges/new")
@@ -1198,11 +1197,14 @@ async def pledge_new_post(request: Request):
     return pledge_new(request, raw)
 
 
-def pledge_split_choice(conn, raw: dict) -> tuple[list[tuple[int, Decimal]], int | None, dict | None]:
+def pledge_split_choice(conn, raw: dict, pledge: dict | None = None) -> tuple[list[tuple[int, Decimal]], int | None, dict | None]:
     """The fund percents, the allocation record used (if any) and a pool mix of its own (if any)."""
     donor_id = int(raw.get("donor_id") or 0)
     alloc = str(raw.get("allocation_id", "")).strip()
-    if alloc.isdigit():
+    if alloc == "keep" and pledge:
+        pcts = [(f["fund_id"], f["pct"]) for f in pledge_split.funds(conn, pledge["id"])]
+        alloc_id = pledge["allocation_id"]
+    elif alloc.isdigit():
         if not rows(conn, "SELECT 1 FROM fund_allocation WHERE id = %s AND (donor_id IS NULL OR donor_id = %s)",
                     (int(alloc), donor_id)):
             raise ValueError("Pick one of this donor's allocations, or one fund")
@@ -1231,7 +1233,51 @@ def pledge_split_choice(conn, raw: dict) -> tuple[list[tuple[int, Decimal]], int
     return sorted(pcts, key=lambda x: -x[1]), alloc_id, mix
 
 
-def pledge_new(request: Request, raw: dict):
+def pledge_form_page(request: Request, form: dict, pledge: dict | None, status_code: int = 200, preview=None, error=None):
+    with db(request) as conn:
+        lists = pledge_form_lists(conn)
+        info = None
+        if pledge:
+            lists["donors"] = [d for d in lists["donors"] if d["id"] == pledge["donor_id"]]
+            lists["allocs"].append(pledge_edit.kept_split(conn, pledge["id"]))
+            info = pledge_contracts.load(conn, pledge["id"])
+    return render(request, "pledge_form.html", status_code=status_code, nav="pledges", form=form, preview=preview,
+                  error=error, pledge=pledge, linked=pledge_contracts.linked(info) if info else [], **lists)
+
+
+@staff.get("/pledges/{pledge_id}/edit", response_class=HTMLResponse)
+def pledge_edit_form(request: Request, pledge_id: int):
+    with db(request) as conn:
+        pledge = one(conn, "SELECT * FROM pledge WHERE id = %s", (pledge_id,))
+        why = pledge_edit.edit_blocker(conn, pledge_id)
+        form = pledge_edit.form(conn, pledge)
+    if why:
+        return RedirectResponse(f"/pledges/{pledge_id}?cf_error={quote(why)}", status_code=303)
+    return pledge_form_page(request, form, pledge)
+
+
+@staff.post("/pledges/{pledge_id}/edit")
+async def pledge_edit_post(request: Request, pledge_id: int):
+    raw = dict(await request.form())
+    with db(request) as conn:
+        pledge = one(conn, "SELECT * FROM pledge WHERE id = %s", (pledge_id,))
+    raw["donor_id"] = str(pledge["donor_id"])  # A pledge under the wrong donor is deleted and entered again.
+    return pledge_new(request, raw, pledge)
+
+
+@staff.post("/pledges/{pledge_id}/delete")
+def pledge_delete(request: Request, pledge_id: int):
+    try:
+        with db(request) as conn:
+            one(conn, "SELECT id FROM pledge WHERE id = %s", (pledge_id,))
+            note = pledge_edit.delete(conn, pledge_id)
+    except ValueError as exc:
+        return RedirectResponse(f"/pledges/{pledge_id}?cf_error={quote(str(exc))}", status_code=303)
+    return RedirectResponse(f"/pledges?cf_note={quote(note)}", status_code=303)
+
+
+def pledge_new(request: Request, raw: dict, pledge: dict | None = None):
+    """Preview or save the pledge form: a new pledge, or changes to a saved one."""
     keys = ("donor_id", "fund_id", "allocation_id", "pledge_date", "total_amount", "installments", "frequency",
             "first_due", "discount_rate", "rate_note", "restriction", "restriction_note", "contract_name")
     form = {k: str(raw.get(k, "") or "") for k in keys}
@@ -1273,30 +1319,43 @@ def pledge_new(request: Request, raw: dict):
         else:
             rate = Decimal(0)  # nothing is due after a year, so nothing is discounted
         source = "table" if table_rate is not None and rate == table_rate else "typed"
-        if table_rate is not None and rate != table_rate and not form["rate_note"].strip() \
+        # An edit that leaves the length alone keeps the rate fixed when the pledge was made, even if the table moved.
+        kept = bool(pledge) and rate == pledge["discount_rate"] and made == pledge["pledge_date"] and last_due == \
+            pledge_math.add_months(pledge["first_due"],
+                                   (pledge["installments"] - 1) * pledge_math.MONTHS[pledge["frequency"]])
+        if kept:
+            source = pledge["rate_source"]
+        form["rate_auto"] = source == "table"
+        if not kept and table_rate is not None and rate != table_rate and not form["rate_note"].strip() \
                 and (last_due - made).days > 365:
             raise ValueError(f"The rate table gives {table_rate * 100:.2f}% for a pledge this long. "
                              "Say why this pledge uses a different rate.")
         sched = pledge_math.schedule(total, installments, form["frequency"], first, made, rate)
         with db(request) as conn:
-            pcts, alloc_id, mix = pledge_split_choice(conn, raw)
-            chosen, r_note = restrictions.for_new(conn, form["donor_id"], form["restriction"], form["restriction_note"])
-            classes = {f: restrictions.resolve(chosen, restrictions.fund_class(conn, f)) for f, _ in pcts}
+            pcts, alloc_id, mix = pledge_split_choice(conn, raw, pledge)
+            if pledge and form["restriction"] == "keep":
+                r_note = form["restriction_note"].strip() or None
+                classes = pledge_edit.kept_classes(conn, pledge["id"], [f for f, _ in pcts])
+            else:
+                chosen, r_note = restrictions.for_new(conn, form["donor_id"], form["restriction"], form["restriction_note"])
+                classes = {f: restrictions.resolve(chosen, restrictions.fund_class(conn, f)) for f, _ in pcts}
             names = {f["id"]: f"{f['number']} {f['name']}" for f in rows(conn, "SELECT id, number, name FROM fund")}
+        pv = pledge_math.present_value(sched)
+        if pledge and action == "save":
+            with db(request) as conn:
+                pledge_edit.save(conn, pledge["id"], {
+                    "fund_id": pcts[0][0], "pledge_date": made, "total_amount": total, "installments": installments,
+                    "frequency": form["frequency"], "first_due": first, "discount_rate": rate, "present_value": pv,
+                    "allocation_id": alloc_id, "rate_source": source, "rate_note": form["rate_note"].strip() or None,
+                    "restriction_note": r_note, "contract_name": contract_name}, sched, pcts, mix, classes)
+            return RedirectResponse(f"/pledges/{pledge['id']}?cf_note={quote('Pledge updated.')}", status_code=303)
     except ValueError as exc:
-        with db(request) as conn:
-            lists = pledge_form_lists(conn)
-        return render(request, "pledge_form.html", status_code=400, nav="pledges", form=form,
-                      preview=None, error=str(exc), **lists)
-    pv = pledge_math.present_value(sched)
+        return pledge_form_page(request, form, pledge, status_code=400, error=str(exc))
     split = [{"fund": names[f], "pct": p, "amount": a, "restriction": classes[f]}
              for (f, p), (_, a) in zip(pcts, fund_allocations.split(total, pcts))]
     if action != "save":
-        with db(request) as conn:
-            lists = pledge_form_lists(conn)
-        return render(request, "pledge_form.html", nav="pledges", form=form,
-                      preview={"rows": sched, "pv": pv, "total": total, "discount": total - pv, "split": split},
-                      error=None, **lists)
+        return pledge_form_page(request, form, pledge, preview={
+            "rows": sched, "pv": pv, "total": total, "discount": total - pv, "split": split})
     with db(request) as conn:
         pledge_id = conn.execute("""
             INSERT INTO pledge (donor_id, fund_id, pledge_date, total_amount, installments, frequency,
@@ -1418,6 +1477,8 @@ def pledge_detail(request: Request, pledge_id: int):
             line_class[f["fund_id"]] = ((tag[0]["tag_name"] or "") if tag else "") \
                 + (" until paid" if f["restriction"] == pledge_journals.UNRESTRICTED else "")
         restriction_locked = restrictions.pledge_locked(conn, pledge_id)
+        edit_blocker = pledge_edit.edit_blocker(conn, pledge_id)
+        delete_blocker = pledge_edit.delete_blocker(conn, pledge_id)
         tenant_id, _ = connected_tenant_entity(conn)
         unwound = rows(conn, "SELECT coalesce(sum(amount), 0) AS s FROM pledge_unwind_line WHERE pledge_id = %s",
                        (pledge_id,))[0]["s"]
@@ -1432,7 +1493,8 @@ def pledge_detail(request: Request, pledge_id: int):
                   contract_blocker=contract_blocker, split=split,
                   contract_name=pledge_contracts.contract_name(pc_info), default_name=pledge_contracts.default_name(pc_info),
                   can_rename=pledge_contracts.can_rename(pc_info), old_contracts=old_contracts,
-                  retired_contracts=retired_contracts, sheet=sheet, alloc_name=alloc_name,
+                  retired_contracts=retired_contracts, linked=pledge_contracts.linked(pc_info),
+                  edit_blocker=edit_blocker, delete_blocker=delete_blocker, sheet=sheet, alloc_name=alloc_name,
                   journal=journal, journal_blocked=journal_blocked, connected=tenant_id is not None, unwound=unwound,
                   own_mix=[{"pool": pool_names[k], "pct": v} for k, v in own_mix.items()],
                   cf_error=request.query_params.get("cf_error"), cf_note=request.query_params.get("cf_note"))
@@ -1564,9 +1626,23 @@ def pledge_link_contract(request: Request, pledge_id: int, contract: str = Form(
     or pasted (its id, its link from Campfire, or its number like CTR-0000002)."""
     with db(request) as conn:
         one(conn, "SELECT id FROM pledge WHERE id = %s", (pledge_id,))
-        note = pledge_contracts.link(conn, pledge_id, contract)
-    back = f"/pledges/{pledge_id}"
-    return RedirectResponse(f"{back}?cf_note={quote(note)}" if note else back, status_code=303)
+        try:
+            note = f"cf_note={quote(pledge_contracts.link(conn, pledge_id, contract))}"
+        except ValueError as exc:
+            note = f"cf_error={quote(str(exc))}"
+    return RedirectResponse(f"/pledges/{pledge_id}?{note}", status_code=303)
+
+
+@staff.post("/pledges/{pledge_id}/contract/remove")
+def pledge_unlink_contract(request: Request, pledge_id: int):
+    """Take the contract off the pledge. Nothing changes in Campfire."""
+    with db(request) as conn:
+        one(conn, "SELECT id FROM pledge WHERE id = %s", (pledge_id,))
+        try:
+            note = f"cf_note={quote(pledge_contracts.unlink(conn, pledge_id))}"
+        except ValueError as exc:
+            note = f"cf_error={quote(str(exc))}"
+    return RedirectResponse(f"/pledges/{pledge_id}?{note}", status_code=303)
 
 
 # ---------- allocation records ----------

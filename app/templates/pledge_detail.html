@@ -2,7 +2,7 @@
 {% block title %}Pledge{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Pledge from {{ pledge.donor }}</h1><div class="sub">{% if split|length > 1 %}Split across {{ split|length }} funds{% else %}{{ pledge.fund }}{% endif %} · made {{ pledge.pledge_date }}</div></div>
-  <a class="btn" href="/gifts/new?pledge_id={{ pledge.id }}">Record a payment</a></div>
+  <div class="actions">{% if not edit_blocker %}<a class="btn ghost" href="/pledges/{{ pledge.id }}/edit">Edit pledge</a>{% endif %}<a class="btn" href="/gifts/new?pledge_id={{ pledge.id }}">Record a payment</a></div></div>
 {% if cf_error %}<p class="error" role="alert" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
 {% if cf_note %}<p class="notice" role="status" style="margin:0 0 14px">{{ cf_note }}</p>{% endif %}
 <div class="grid cols-4" style="margin-bottom:18px">
@@ -25,10 +25,7 @@
 {% else %}<details style="margin-top:10px"><summary>Update the restriction</summary><form method="post" action="/pledges/{{ pledge.id }}/restriction" class="stack" style="margin-top:10px">
   <label>Restriction<select name="restriction">{% for k, v in DONOR_RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if split[0].restriction == k }}>{{ v }}</option>{% endfor %}<option value="fund">Each fund's own</option></select></label>
   <label>What it's for<input name="restriction_note" value="{{ pledge.restriction_note or '' }}"></label>
-  <div class="actions"><button class="btn">Update restriction</button></div></form>{% if sheet.schedule %}<p class="muted" style="margin:10px 0 4px">Custom invoice schedule (billing: Custom on each line):</p>
-<table><tr><th>Line</th><th>Invoice date</th><th class="num">Amount</th></tr>
-{% for e in sheet.schedule %}<tr><td>{{ e.fund }}</td><td>{{ e.date }}</td><td class="num">{{ e.amount|money }}</td></tr>{% endfor %}</table>{% endif %}
-</details>{% endif %}
+  <div class="actions"><button class="btn">Update restriction</button></div></form></details>{% endif %}
 {% if own_mix %}<p class="muted" style="margin-top:10px">Pools: {% for m in own_mix %}{{ m.pool }} {{ m.pct|mixpct }}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
 </div>
 <div class="panel" id="payments"><h2>Payments</h2>
@@ -52,8 +49,7 @@
   <label>Contract name <span class="hint">{% if contract_name == default_name %}Donor and pledge date. Type over it to use your own.{% else %}Your own name. Clear it to go back to "{{ default_name }}".{% endif %}</span>
   <span style="display:flex;gap:8px;align-items:center"><input name="contract_name" value="{{ contract_name }}" maxlength="200" style="max-width:460px">
   <button class="btn ghost" style="white-space:nowrap">Save name</button></span></label></form>{% endif %}
-{% if pledge.campfire_contract_id and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">Contract {{ pledge.campfire_contract_id }} in Campfire</span></p>
-{% elif pledge.campfire_contract_number and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">Linked to {{ pledge.campfire_contract_number }}</span></p>
+{% if linked and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">{% if pledge.campfire_contract_id %}Contract {{ linked[0] }} in Campfire{% else %}Linked to {{ linked[0] }}{% endif %}</span></p>
 {% elif pledge.campfire_contract_error and not cf_error %}<p class="error" style="margin:0 0 14px">The last try didn't finish. {{ pledge.campfire_contract_error }}</p>{% endif %}
 {% if pledge.campfire_activation_note %}<p class="notice" style="margin:0 0 14px">Campfire says the contract can't be approved yet: {{ pledge.campfire_activation_note }}</p>{% endif %}
 {% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>
@@ -86,11 +82,20 @@
 <tr><td class="muted">Contract tags</td><td>{{ sheet.tags|join(", ") or "None" }}</td></tr></table>
 <div class="wide"><table style="margin-top:10px"><tr><th>Line</th><th>Product</th><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th>Billing</th><th>Line tags</th></tr>
 {% for l in sheet.lines %}<tr><td>{{ loop.index }}</td><td>Pledge installment</td><td>{{ l.description }}</td><td class="num">1</td><td class="num">{{ l.amount|money }}</td><td>{{ l.cadence }}, in advance, fixed quantity, not MRR</td><td>{{ l.tags|join(", ") }}</td></tr>{% endfor %}</table></div>
+{% if sheet.schedule %}<p class="muted" style="margin:10px 0 4px">Custom invoice schedule (billing: Custom on each line):</p>
+<table><tr><th>Line</th><th>Invoice date</th><th class="num">Amount</th></tr>
+{% for e in sheet.schedule %}<tr><td>{{ e.fund }}</td><td>{{ e.date }}</td><td class="num">{{ e.amount|money }}</td></tr>{% endfor %}</table>{% endif %}
 </details>{% endif %}
-<form method="post" action="/pledges/{{ pledge.id }}/contract" style="display:flex;gap:8px;align-items:center;margin:0 0 14px">
-  <label class="muted" style="white-space:nowrap">Contract in Campfire</label>
-  <input name="contract" placeholder="Paste its link, id or number (CTR-...)" value="{{ pledge.campfire_contract_number or pledge.campfire_contract_id or '' }}" style="max-width:360px">
-  <button class="btn ghost">Link</button></form>
+{% macro link_form(button) %}<form method="post" action="/pledges/{{ pledge.id }}/contract" style="display:flex;gap:8px;align-items:center;margin:0 0 14px">
+  <label class="muted" for="contract-link" style="white-space:nowrap">Contract in Campfire</label>
+  <input id="contract-link" name="contract" required placeholder="Paste its link, id or number (CTR-...)" value="{{ pledge.campfire_contract_number or pledge.campfire_contract_id or '' }}" style="max-width:360px">
+  <button class="btn ghost">{{ button }}</button></form>{% endmacro %}
+{% if linked %}<details id="change-contract" style="margin:0 0 14px"><summary style="cursor:pointer">Change or remove the contract</summary>
+<div style="margin-top:10px">{{ link_form("Change") }}
+<form method="post" action="/pledges/{{ pledge.id }}/contract/remove" style="display:flex;gap:12px;align-items:center;margin:0">
+  <button class="btn ghost" style="white-space:nowrap">Remove from this pledge</button>
+  <span class="muted">The pledge goes back to having no contract. Nothing is deleted in Campfire.{% if billed and billed.invoices %} <b>Campfire has already invoiced {{ billed.billed|money }} on it</b>, so a second contract could bill the donor twice.{% endif %}</span></form></div></details>
+{% else %}{{ link_form("Link") }}{% endif %}
 {% if retired_contracts %}<p class="notice" style="margin:0 0 14px">Replaced by one contract: delete Campfire contract{{ "s" if retired_contracts|length != 1 }} {{ retired_contracts|join(", ") }} in Campfire under Revenue if you haven't yet, so the pledge isn't billed twice.</p>{% endif %}
 <p class="muted">Campfire raises and collects the installment invoices. Lantern only reads them.
 {% if billed and billed.synced %}Last read {{ billed.synced.strftime("%b %-d, %Y") }}.{% endif %}</p>
@@ -98,7 +103,7 @@
 {% if contracts %}
 <form method="post" action="/pledges/{{ pledge.id }}/contract" style="display:inline;margin-left:8px">
   <label style="display:inline">Billed by
-  <select name="contract" style="width:auto;display:inline-block" onchange="this.form.requestSubmit()"><option value="">Pick the contract</option>
+  <select name="contract" style="width:auto;display:inline-block" onchange="this.form.requestSubmit()"><option value="" disabled {{ "selected" if not pledge.campfire_contract_id }}>Pick the contract</option>
   {% for c in contracts %}<option value="{{ c.id }}" {% if pledge.campfire_contract_id == c.id %}selected{% endif %}>{{ c.label or ("Contract " ~ c.id) }} · {{ c.invoices }} invoice{{ "s" if c.invoices != 1 }} · {{ c.billed|money }}</option>{% endfor %}
   </select></label></form>
 {% elif not pledge.campfire_contract_id %}<p class="muted">No contract invoices read yet for this donor.</p>{% endif %}
@@ -120,5 +125,13 @@
 </div>
 {% endif %}
 {% endif %}
+</div>
+<div class="panel" id="delete" style="margin-top:18px"><h2>Edit or delete</h2>
+{% if edit_blocker %}<p class="muted">{{ edit_blocker }}</p>{% else %}<p><a href="/pledges/{{ pledge.id }}/edit">Edit the amount, schedule, funds or restriction</a></p>{% endif %}
+{% if delete_blocker %}{% if delete_blocker != edit_blocker %}<p class="muted" style="margin:0">{{ delete_blocker }}</p>{% endif %}
+{% else %}<details><summary style="cursor:pointer">Delete this pledge</summary>
+<form method="post" action="/pledges/{{ pledge.id }}/delete" style="display:flex;gap:12px;align-items:center;margin:10px 0 0">
+  <button class="btn" style="white-space:nowrap">Delete pledge</button>
+  <span class="muted">Deletes the {{ pledge.total_amount|money }} pledge and its schedule from Lantern. This can't be undone.{% if linked %} Contract {{ linked|join(", ") }} stays in Campfire{% if billed and billed.invoices %}, which has already invoiced {{ billed.billed|money }}{% endif %}; end or delete it there.{% endif %}</span></form></details>{% endif %}
 </div>
 {% endblock %}

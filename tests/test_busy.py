@@ -32,7 +32,7 @@ def test_pledge_page_keeps_the_contract_result(app_client):  # noqa: F811
     assert "Linked to CTR-0000002" in page and "last try" not in page
     conn.execute("UPDATE pledge SET campfire_contract_id = 4242 WHERE id = %s", (pid,))
     page = client.get(f"/pledges/{pid}").text
-    assert "Contract 4242 in Campfire" in page and "last try" not in page
+    assert "Contract CTR-0000002 (id 4242) in Campfire" in page and "last try" not in page
 
 
 @needs_db

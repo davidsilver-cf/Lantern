@@ -242,6 +242,9 @@ def _send(conn, client: CampfireClient, p: dict, entity_id: int) -> int:
                + (f": {needed}" if needed else "") + "). Check the Lantern app in Campfire has Contracts "
                "(Revenue) at Write and is promoted, then reconnect the workspace on the Campfire page."
                + (f" Campfire said: {resp.text[:200]}" if resp.text and not needed else ""))
+    elif resp.status_code in (400, 409) and "custom_contract_id" in resp.text:
+        err = (f"Campfire already has a contract made from this pledge (lantern-pledge-{p['id']}), so it refused a "
+               "second one. Link that contract below, or delete it in Campfire first.")
     elif resp.status_code not in (200, 201):
         err = f"Campfire returned {resp.status_code} for the contract: {resp.text[:300]}"
     else:
@@ -264,11 +267,16 @@ def activation_blocker(client: CampfireClient, contract_id: int) -> str | None:
         return None
 
 
-def _remember(conn, pledge_id: int, fund_ids: list[int], cid: int) -> None:
+def tie(conn, pledge_id: int, fund_ids: list[int], cid: int) -> None:
+    """Every fund of the pledge is on this one contract."""
     conn.execute("DELETE FROM pledge_contract WHERE pledge_id = %s", (pledge_id,))
     for f in fund_ids:
         conn.execute("INSERT INTO pledge_contract (pledge_id, fund_id, campfire_contract_id) VALUES (%s, %s, %s)",
                      (pledge_id, f, cid))
+
+
+def _remember(conn, pledge_id: int, fund_ids: list[int], cid: int) -> None:
+    tie(conn, pledge_id, fund_ids, cid)
     conn.execute("UPDATE pledge SET campfire_contract_id = %s, campfire_contract_error = NULL WHERE id = %s",
                  (cid, pledge_id))
 
@@ -362,10 +370,14 @@ def setup_sheet(conn, pledge_id: int) -> dict:
 
 
 def parse_link(text: str) -> tuple[int | None, str | None]:
-    """A contract id (digits, or the last number in a Campfire URL) or a contract number like CTR-0000002."""
+    """A contract id (digits, or the number in a Campfire URL) or a contract number like CTR-0000002."""
     import re
 
     t = (text or "").strip()
+    if "/" in t:  # a pasted link: the number after "contracts/", whatever tab or filter follows it
+        t = re.split(r"[?#]", t)[0]
+        if m := re.search(r"contracts?/(\d+)", t):
+            return int(m.group(1)), None
     m = re.fullmatch(r"(?i)(CTR-\d+)", t)
     if m:
         return None, m.group(1).upper()
@@ -373,24 +385,54 @@ def parse_link(text: str) -> tuple[int | None, str | None]:
     return (int(nums[-1]), None) if nums else (None, None)
 
 
-def link(conn, pledge_id: int, text: str) -> str | None:
-    """Tie the pledge (all its funds) to a contract made in Campfire. Returns a note for staff, or None
-    when the link was cleared."""
+def link(conn, pledge_id: int, text: str) -> str:
+    """Tie the pledge (all its funds) to a contract made in Campfire, in place of any it had.
+    Returns a note for staff. Raises ValueError when the text names no contract."""
+    _lock(conn, pledge_id)
     cid, number = parse_link(text)
+    if cid is None and number is None:
+        raise ValueError("Paste the contract's link, id or number (CTR-...). To unlink it, use Remove from this pledge.")
     if cid is None and number:
         found = _q(conn, "SELECT revenue_contract FROM campfire_invoice WHERE contract_label LIKE %s "
                          "AND revenue_contract IS NOT NULL LIMIT 1", (number + "%",))
         cid = int(found[0]["revenue_contract"]) if found else None
-    conn.execute("UPDATE pledge SET campfire_contract_number = %s WHERE id = %s", (number, pledge_id))
+    # The last try's error and Campfire's approval note were about the earlier contract.
+    conn.execute("UPDATE pledge SET campfire_contract_number = %s, campfire_contract_error = NULL, "
+                 "campfire_activation_note = NULL WHERE id = %s", (number, pledge_id))
     if cid is None:
         conn.execute("DELETE FROM pledge_contract WHERE pledge_id = %s", (pledge_id,))
         conn.execute("UPDATE pledge SET campfire_contract_id = NULL WHERE id = %s", (pledge_id,))
-        if number:
-            return (f"Saved {number}. Lantern ties it to its invoices the first time Read from Campfire finds one, "
-                    "or paste the contract's link from Campfire instead.")
-        return None
+        return (f"Saved {number}. Lantern ties it to its invoices the first time Read from Campfire finds one, "
+                "or paste the contract's link from Campfire instead.")
     _remember(conn, pledge_id, [f["fund_id"] for f in pledge_split.funds(conn, pledge_id)], cid)
     return f"Linked Campfire contract {number or cid}."
+
+
+def linked(p: dict) -> list[str]:
+    """What staff know the pledge's contract(s) by, or [] when it has none. p is a load() row."""
+    ids = sorted(set(p["made"].values()) | ({p["campfire_contract_id"]} if p["campfire_contract_id"] else set()))
+    number = p.get("campfire_contract_number")
+    if number and len(ids) <= 1:
+        return [f"{number} (id {ids[0]})" if ids else number]
+    return [str(i) for i in ids]
+
+
+def still_there(names: list[str]) -> str:
+    many = len(names) != 1
+    return (f"Contract{'s' if many else ''} {', '.join(names)} {'are' if many else 'is'} still in Campfire. If "
+            f"{'they' if many else 'it'} shouldn't bill, delete or end {'them' if many else 'it'} there.")
+
+
+def unlink(conn, pledge_id: int) -> str:
+    """Put the pledge back to having no contract. Nothing changes in Campfire. Returns a note for staff."""
+    _lock(conn, pledge_id)
+    names = linked(load(conn, pledge_id))
+    if not names:
+        raise ValueError("This pledge has no contract to remove.")
+    conn.execute("DELETE FROM pledge_contract WHERE pledge_id = %s", (pledge_id,))
+    conn.execute("UPDATE pledge SET campfire_contract_id = NULL, campfire_contract_number = NULL, "
+                 "campfire_contract_error = NULL, campfire_activation_note = NULL WHERE id = %s", (pledge_id,))
+    return f"Removed from this pledge. {still_there(names)}"
 
 
 def resolve_numbers(conn) -> None:

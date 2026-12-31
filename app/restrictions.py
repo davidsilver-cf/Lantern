@@ -99,7 +99,7 @@ def change_gift(conn, gift_id: int, to: str, note: str, reason: str) -> None:
 
 
 def change_pledge(conn, pledge_id: int, choice: str, note: str) -> None:
-    """Update a pledge that isn't in Campfire yet, and the payments recorded on it."""
+    """Update a pledge whose journal isn't in Campfire yet, and the payments recorded on it."""
     if why := pledge_locked(conn, pledge_id):
         raise ValueError(why)
     chosen = None if choice == "fund" else parse(choice)
@@ -115,12 +115,10 @@ def change_pledge(conn, pledge_id: int, choice: str, note: str) -> None:
 
 
 def pledge_locked(conn, pledge_id: int) -> str | None:
-    row = conn.execute("""
-        SELECT EXISTS (SELECT 1 FROM pledge_journal WHERE pledge_id = p.id), p.campfire_contract_id IS NOT NULL
-               OR EXISTS (SELECT 1 FROM pledge_contract WHERE pledge_id = p.id)
-        FROM pledge p WHERE p.id = %s""", (pledge_id,)).fetchone()
-    if row and (row[0] or row[1]):
-        return "This pledge is already in Campfire, so its restriction is fixed here."
+    """Fixed once the journal is posted. A linked contract alone doesn't fix it: the pledge can be
+    edited to match the contract (Dave, 2026-12-31)."""
+    if conn.execute("SELECT 1 FROM pledge_journal WHERE pledge_id = %s", (pledge_id,)).fetchone():
+        return "This pledge's journal is already in Campfire, so its restriction is fixed here."
     return None
 
 
