@@ -266,7 +266,9 @@ def test_setup_sheet_and_linking_a_contract_made_by_hand(conn):
     assert conn.execute("SELECT campfire_contract_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0] == 14830
     assert conn.execute("SELECT count(*) FROM pledge_contract WHERE pledge_id = %s AND campfire_contract_id = 14830",
                         (pid,)).fetchone()[0] == 2
-    assert pc.link(conn, pid, "") is None
+    with pytest.raises(ValueError, match="Remove from this pledge"):  # an empty box isn't a removal
+        pc.link(conn, pid, "")
+    assert "CTR-0000002 (id 14830) is still in Campfire" in pc.unlink(conn, pid)
     assert conn.execute("SELECT campfire_contract_id FROM pledge WHERE id = %s", (pid,)).fetchone()[0] is None
 
 

@@ -1,9 +1,10 @@
 {% extends "base.html" %}{% import "_restriction.html" as restriction with context %}
-{% block title %}New pledge{% endblock %}
+{% block title %}{{ "Edit pledge" if pledge else "New pledge" }}{% endblock %}
 {% block body %}
-<div class="head"><div><h1>New pledge</h1><div class="sub">Installments due more than a year out are discounted to present value (ASC 958-310)</div></div></div>
+<div class="head"><div><h1>{{ "Edit pledge" if pledge else "New pledge" }}</h1><div class="sub">Installments due more than a year out are discounted to present value (ASC 958-310)</div></div></div>
 <div class="panel">
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if linked %}<p class="notice" style="margin:0 0 14px">This pledge is billed by contract {{ linked|join(", ") }} in Campfire. Saving here changes only Lantern; if the contract should change too, change it in Campfire.</p>{% endif %}
 <form method="post" class="stack">
   <div class="row">
     <label>Donor<select name="donor_id" required>{% for d in donors %}<option value="{{ d.id }}" {{ 'selected' if form.donor_id == d.id }}>{{ d.name }}</option>{% endfor %}</select></label>
@@ -62,42 +63,41 @@
   </div>
   <div class="row">
     <label>First payment due<input type="date" name="first_due" value="{{ form.first_due }}" required></label>
-    <label>Discount rate (%) <span class="hint" id="rate-hint">Fixed when the pledge is made. <a href="/setup/accounts#pledge-rates">Rate table</a></span><input name="discount_rate" id="rate" value="{{ form.discount_rate }}" inputmode="decimal"></label>
+    <label>Discount rate (%) <span class="hint" id="rate-hint">Fixed when the pledge is made. <a href="/setup/accounts#pledge-rates">Rate table</a></span><input name="discount_rate" id="rate" data-auto="{{ 1 if form.rate_auto else '' }}" value="{{ form.discount_rate }}" inputmode="decimal"></label>
   </div>
   <label id="rate-note-box">Why a different rate <span class="hint">Kept with the pledge for the audit file</span><input name="rate_note" value="{{ form.rate_note or '' }}"></label>
   <script>(() => {
     const table = {{ rate_table|tojson }}, MONTHS = {monthly: 1, quarterly: 3, annual: 12};
     const f = n => document.querySelector(`[name=${n}]`), rate = document.getElementById("rate"),
           hint = document.getElementById("rate-hint"), noteBox = document.getElementById("rate-note-box");
-    let auto = !rate.value, tableRate = null;
+    let auto = !rate.value || !!rate.dataset.auto, moved = !rate.value, tableRate = null;
     const years = () => { const made = new Date(f("pledge_date").value), first = new Date(f("first_due").value),
         n = parseInt(f("installments").value) || 1, m = MONTHS[f("frequency").value] || 12;
       if (isNaN(made) || isNaN(first)) return null; const last = new Date(first); last.setMonth(last.getMonth() + (n - 1) * m);
       return (last - made) / 86400000 / 365; };
     const update = () => { const y = years(); tableRate = null;
       if (y !== null) for (const r of table) if (r.up_to === null || y <= r.up_to) { tableRate = r.pct; break; }
-      if (auto && tableRate !== null) rate.value = tableRate.toFixed(2);
+      if (auto && moved && tableRate !== null) rate.value = tableRate.toFixed(2);
       const long = y !== null && y > 1;
       hint.firstChild.textContent = tableRate === null ? (long ? "No rate table row fits this length; type the rate. " : "Nothing is due after a year, so no discount. ")
         : `The rate table gives ${tableRate.toFixed(2)}% for ${y.toFixed(1)} years. `;
       noteBox.style.display = long && tableRate !== null && rate.value && Math.abs(parseFloat(rate.value) - tableRate) > 1e-9 ? "" : "none"; };
-    ["pledge_date", "first_due", "installments", "frequency"].forEach(n => f(n).addEventListener("input", update));
-    f("frequency").addEventListener("change", update);
+    ["pledge_date", "first_due", "installments", "frequency"].forEach(n => f(n).addEventListener("input", () => { moved = true; update(); }));
     rate.addEventListener("input", () => { auto = false; update(); });
     update();
   })();</script>
-  <label>Contract name in Campfire <span class="hint">Optional. Left blank, it's the donor and pledge date.</span><input name="contract_name" id="contract-name" value="{{ form.contract_name or '' }}" maxlength="200"></label>
+  {% if not linked %}<label>Contract name in Campfire <span class="hint">Optional. Left blank, it's the donor and pledge date.</span><input name="contract_name" id="contract-name" value="{{ form.contract_name or '' }}" maxlength="200"></label>
   <script>(() => {
     const donor = document.querySelector("[name=donor_id]"), made = document.querySelector("[name=pledge_date]"),
           name = document.getElementById("contract-name");
     const show = () => { const d = donor.selectedOptions[0]; name.placeholder = d && made.value ? `${d.text} Pledge ${made.value}` : ""; };
     donor.addEventListener("change", show); made.addEventListener("input", show); show();
-  })();</script>
-  <div class="actions"><button class="btn ghost" name="action" value="preview">Preview schedule</button>{% if preview %}<button class="btn" name="action" value="save">Save pledge</button>{% endif %}</div>
+  })();</script>{% endif %}
+  <div class="actions"><button class="btn ghost" name="action" value="preview">Preview schedule</button>{% if preview %}<button class="btn" name="action" value="save">{{ "Save changes" if pledge else "Save pledge" }}</button>{% endif %}{% if pledge %}<a class="btn ghost" href="/pledges/{{ pledge.id }}">Cancel</a>{% endif %}</div>
 </form></div>
 {% if preview %}
 <div class="panel"><h2>Billing schedule</h2>
-<p class="muted">Campfire will invoice these installments once the pledge contract is created there.</p>
+<p class="muted">{% if linked %}Compare these with the contract's invoices in Campfire.{% else %}Campfire will invoice these installments once the pledge contract is created there.{% endif %}</p>
 <table><tr><th>#</th><th>Due</th><th class="num">Amount</th><th class="num">Present value</th></tr>
 {% for r in preview.rows %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td><td class="num">{{ r.present_value|money }}</td></tr>{% endfor %}
 <tr><td></td><td><b>Total</b></td><td class="num"><b>{{ preview.total|money }}</b></td><td class="num"><b>{{ preview.pv|money }}</b></td></tr></table>

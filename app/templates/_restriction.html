@@ -3,7 +3,7 @@
     <legend>Donor restriction</legend>
     <div class="row">
       <label>Restriction <span class="hint" id="restriction-hint"></span>
-        <select name="restriction"><option value="">Use the donor's</option>{% for k, v in DONOR_RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if form.restriction == k }}>{{ v }}</option>{% endfor %}<option value="fund" {{ 'selected' if form.restriction == 'fund' }}>Each fund's own</option></select></label>
+        <select name="restriction">{% if what == "pledge" and pledge %}<option value="keep" {{ 'selected' if form.restriction == 'keep' }}>As it is on the pledge</option>{% endif %}<option value="">Use the donor's</option>{% for k, v in DONOR_RESTRICTIONS.items() %}<option value="{{ k }}" {{ 'selected' if form.restriction == k }}>{{ v }}</option>{% endfor %}<option value="fund" {{ 'selected' if form.restriction == 'fund' }}>Each fund's own</option></select></label>
       <label>What it's for <span class="hint">Left blank, the donor's wording is used</span><input name="restriction_note" value="{{ form.restriction_note or '' }}"></label>
     </div>
     <p class="hint" style="margin:6px 0 0">The {{ what }} keeps this restriction even if the donor's changes later.</p>
