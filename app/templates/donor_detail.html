@@ -24,8 +24,10 @@
   {% if donor.notes %}<dt>Notes</dt><dd>{{ donor.notes }}</dd>{% endif %}
 </dl></div>
 <div class="panel"><h2>Pledges</h2>
-{% if pledges %}<table><tr><th>Fund</th><th>Pledged</th><th class="num">Amount</th></tr>
-{% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.fund }}</a></td><td>{{ p.pledge_date }}</td><td class="num">{{ p.total_amount|money }}</td></tr>{% endfor %}</table>
+{% if pledges %}<table><tr><th>Pledged</th><th class="num">Amount</th><th>Allocation</th><th>Status</th></tr>
+{% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.pledge_date }}</a></td><td class="num">{{ p.total_amount|money }}</td>
+<td>{% if p.allocation %}<a href="/allocations/{{ p.allocation_id }}">{{ p.allocation }}</a>{% else %}<span class="muted">{{ "Split across %d funds"|format(p.fund_count) if p.fund_count > 1 else "None, one fund" }}</span>{% endif %}</td>
+<td>{% if p.status != 'active' %}<span class="badge">{{ p.status|capitalize }}</span>{% elif p.paid >= p.total_amount %}<span class="badge ok">Paid in full</span>{% elif p.paid %}<span class="badge accent">Partly paid</span>{% else %}<span class="badge">Open</span>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No pledges.</p>{% endif %}</div>
 </div>
 <div class="panel"><h2>Allocations</h2><div class="chart-sub">Saved splits across funds for this donor's gifts. The default fills in when you record a gift.</div>

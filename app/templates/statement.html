@@ -27,7 +27,7 @@
   {% else %}<p>We have no gifts from you on record for {{ st.year }}.</p>{% endif %}
   {% if st.pledges %}<h2 style="margin-top:20px">Open pledges at {{ st.end.strftime("%B %-d, %Y") }}</h2>
   <table class="stmt"><tr><th>Pledged</th><th>Fund</th><th class="num">Pledge</th><th class="num">Paid</th><th class="num">Balance</th></tr>
-  {% for p in st.pledges %}<tr><td>{{ p.pledge_date.strftime("%b %-d, %Y") }}</td><td>{{ p.fund }}</td><td class="num">{{ p.total_amount|money }}</td><td class="num">{{ p.paid|money }}</td><td class="num">{{ p.balance|money }}</td></tr>{% endfor %}</table>
+  {% for p in st.pledges %}<tr><td>{{ p.pledge_date.strftime("%b %-d, %Y") }}</td><td>{% for f in p.funds %}<div>{{ f.fund }}{% if p.funds|length > 1 %} <span class="muted">{{ f.pct|mixpct }} · {{ f.amount|money }}</span>{% endif %}</div>{% endfor %}</td><td class="num">{{ p.total_amount|money }}</td><td class="num">{{ p.paid|money }}</td><td class="num">{{ p.balance|money }}</td></tr>{% endfor %}</table>
   <p class="muted">Pledge balances are shown for your information. Only payments received count as gifts in the year they were paid.</p>{% endif %}
   <p>No goods or services were provided in exchange for these contributions. For gifts of stock, the amount shown is the fair value on the date of the gift.</p>
   <p class="muted">Please keep this statement for your tax records.</p>

@@ -31,6 +31,16 @@ def funds(conn, pledge_id: int) -> list[dict]:
                           FROM pledge p JOIN fund f ON f.id = p.fund_id WHERE p.id = %s""", (pledge_id,))
 
 
+def with_funds(conn, pledges: list[dict]) -> list[dict]:
+    """Each pledge plus "funds": every fund it goes to, with its percent and share of the total."""
+    out = []
+    for p in pledges:
+        split = funds(conn, p["id"])
+        shares = dict(fund_allocations.split(p["total_amount"], [(f["fund_id"], f["pct"]) for f in split]))
+        out.append({**p, "funds": [{**f, "amount": shares[f["fund_id"]]} for f in split]})
+    return out
+
+
 def pool_mix(conn, pledge_id: int) -> dict[int, Decimal]:
     return {r["pool_id"]: r["pct"] for r in _rows(conn, "SELECT pool_id, pct FROM pledge_pool_mix WHERE pledge_id = %s",
                                                     (pledge_id,))}

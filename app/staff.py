@@ -437,10 +437,15 @@ def fund_detail(request: Request, fund_id: int):
             WHERE g.fund_id = %s ORDER BY g.gift_date DESC, g.id DESC
         """, (fund_id,))
         dists = rows(conn, "SELECT * FROM distribution WHERE fund_id = %s ORDER BY created_at DESC", (fund_id,))
-        open_pledges = rows(conn, """
+        open_pledges = pledge_split.with_funds(conn, rows(conn, """
             SELECT p.*, d.name AS donor FROM pledge p JOIN donor d ON d.id = p.donor_id
-            WHERE p.fund_id = %s AND p.status = 'active' ORDER BY p.pledge_date DESC
-        """, (fund_id,))
+            WHERE p.status = 'active' AND (
+                EXISTS (SELECT 1 FROM pledge_fund pf WHERE pf.pledge_id = p.id AND pf.fund_id = %(f)s)
+                OR (p.fund_id = %(f)s AND NOT EXISTS (SELECT 1 FROM pledge_fund pf WHERE pf.pledge_id = p.id)))
+            ORDER BY p.pledge_date DESC
+        """, {"f": fund_id}))
+        for p in open_pledges:  # a split pledge counts here only for this fund's share
+            p["share"] = next(f for f in p["funds"] if f["fund_id"] == fund_id)
         mix = allocations.fund_mix(conn, fund_id)
         positions = allocations.positions(conn, fund_id)
         periods = allocations.value_history(conn, fund_id)
@@ -482,7 +487,7 @@ def fund_detail(request: Request, fund_id: int):
     stats = {
         "total_gifts": total_gifts,
         "growth": sum((p["gain"] for p in periods), Decimal(0)),
-        "pledged": sum((p["total_amount"] for p in open_pledges), Decimal(0)),
+        "pledged": sum((p["share"]["amount"] for p in open_pledges), Decimal(0)),
         "spend": spend.amount if spend else None,
     }
     return render(request, "fund_detail.html", nav="funds", fund=fund, gifts=gifts,
@@ -823,8 +828,11 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None):
             WHERE g.donor_id = %s ORDER BY g.gift_date DESC, g.id DESC
         """, (donor_id,))
         donor_pledges = rows(conn, """
-            SELECT p.*, f.number || ' ' || f.name AS fund FROM pledge p JOIN fund f ON f.id = p.fund_id
-            WHERE p.donor_id = %s ORDER BY p.pledge_date DESC
+            SELECT p.*, a.name AS allocation,
+                   (SELECT count(*) FROM pledge_fund pf WHERE pf.pledge_id = p.id) AS fund_count,
+                   coalesce((SELECT sum(amount) FROM gift g WHERE g.pledge_id = p.id), 0) AS paid
+            FROM pledge p LEFT JOIN fund_allocation a ON a.id = p.allocation_id
+            WHERE p.donor_id = %s ORDER BY p.pledge_date DESC, p.id DESC
         """, (donor_id,))
         rf = rollforward_ctx(request, conn, "donor", donor_id, f"/donors/{donor_id}")
         allocs = [a for a in fund_allocations.records(conn, donor_id) if a["donor_id"] == donor_id]
@@ -855,7 +863,10 @@ def gift_form_lists(conn) -> dict:
         "mixes": {f: {p: format(v.normalize(), "f") for p, v in m.items()} for f, m in allocations.all_mixes(conn).items()},
         "allocs": alloc_choices(conn),
         "pledges": rows(conn, """
-            SELECT p.id, d.name AS donor, f.number AS fund, p.total_amount
+            SELECT p.id, d.name AS donor, p.total_amount,
+                   coalesce((SELECT string_agg(pfn.number, ', ' ORDER BY pf.pct DESC, pfn.number)
+                             FROM pledge_fund pf JOIN fund pfn ON pfn.id = pf.fund_id
+                             WHERE pf.pledge_id = p.id), f.number) AS fund
             FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
             WHERE p.status = 'active' ORDER BY d.name
         """),
@@ -2712,13 +2723,13 @@ def statement_for(conn, donor: dict, year: int) -> dict:
     for g in gifts:
         funds[g["fund"]] = funds.get(g["fund"], Decimal(0)) + g["amount"]
     open_pledges = []
-    for p in rows(conn, """
-        SELECT p.id, p.pledge_date, p.total_amount, f.number || ' ' || f.name AS fund,
+    for p in pledge_split.with_funds(conn, rows(conn, """
+        SELECT p.id, p.pledge_date, p.total_amount,
                coalesce((SELECT sum(amount) FROM gift g WHERE g.pledge_id = p.id AND g.gift_date <= %s), 0) AS paid
-        FROM pledge p JOIN fund f ON f.id = p.fund_id
+        FROM pledge p
         WHERE p.donor_id = %s AND p.pledge_date <= %s AND p.status <> 'cancelled'
         ORDER BY p.pledge_date
-    """, (end, donor["id"], end)):
+    """, (end, donor["id"], end))):
         balance = reports.pledge_position(p["total_amount"], p["paid"])
         if balance > 0:
             open_pledges.append({**p, "balance": balance})
