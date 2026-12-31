@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_posted.html" import posted %}
+{% extends "base.html" %}{% from "_posted.html" import posted %}{% import "_campfire_links.html" as cfl with context %}
 {% block title %}Pledge{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Pledge from {{ pledge.donor }}</h1><div class="sub">{% if split|length > 1 %}Split across {{ split|length }} funds{% else %}{{ pledge.fund }}{% endif %} · made {{ pledge.pledge_date }}</div></div>
@@ -13,9 +13,11 @@
 </div>
 <div class="grid cols-2">
 <div class="panel" id="schedule"><h2>Billing schedule</h2>
-<p class="muted">Lantern's schedule, used for present value.</p>
-<table><tr><th>#</th><th>Due</th><th class="num">Amount</th></tr>
-{% for r in schedule %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}</table></div>
+<p class="muted">Lantern's schedule, used for present value.{% if billed %} Each payment links to its Campfire invoice once there is one.{% endif %}</p>
+<table><tr><th>#</th><th>Due</th><th class="num">Amount</th>{% if billed %}<th>Invoice</th>{% endif %}</tr>
+{% for r in schedule %}<tr><td>{{ r.seq }}</td><td>{{ r.due_date }}</td><td class="num">{{ r.amount|money }}</td>{% if billed %}<td>{% for i in matched.get(r.seq, []) %}{{ cfl.invoice(i) }} {{ cfl.status(i) }}{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">–</span>{% endfor %}</td>{% endif %}</tr>{% endfor %}</table>
+{% if unmatched %}<p class="notice" style="margin:12px 0 0">No payment above has the same date and amount as {% for i in unmatched %}{{ cfl.invoice(i) }} ({{ i.invoice_date }}, {{ i.total_amount|money }}){{ ", " if not loop.last }}{% endfor %}, so {{ "it isn't" if unmatched|length == 1 else "they aren't" }} linked to one.{% if not edit_blocker %} If the schedule is out of date, <a href="/pledges/{{ pledge.id }}/edit">edit the pledge</a>.{% endif %}</p>
+{% elif billed and not billed.synced %}<p class="hint" style="margin:12px 0 0">No invoices read yet. Use Read from Campfire below.</p>{% endif %}</div>
 <div><div class="panel"><h2>Where the money goes</h2>
 <p class="muted">{% if alloc_name %}From the allocation "{{ alloc_name }}". {% endif %}Each payment is split this way{% if own_mix %} and invested by this pledge's own pool mix{% else %} and follows each fund's default pool mix{% endif %}.</p>
 <table><tr><th>Fund</th><th>Restriction</th><th class="num">Share</th><th class="num">Pledged</th></tr>
@@ -49,7 +51,7 @@
   <label>Contract name <span class="hint">{% if contract_name == default_name %}Donor and pledge date. Type over it to use your own.{% else %}Your own name. Clear it to go back to "{{ default_name }}".{% endif %}</span>
   <span style="display:flex;gap:8px;align-items:center"><input name="contract_name" value="{{ contract_name }}" maxlength="200" style="max-width:460px">
   <button class="btn ghost" style="white-space:nowrap">Save name</button></span></label></form>{% endif %}
-{% if linked and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">{% if pledge.campfire_contract_id %}Contract {{ linked[0] }} in Campfire{% else %}Linked to {{ linked[0] }}{% endif %}</span></p>
+{% if linked and not old_contracts %}<p style="margin:0 0 14px"><span class="badge ok">{% if pledge.campfire_contract_id %}Contract {{ linked[0] }} in Campfire{% else %}Linked to {{ linked[0] }}{% endif %}</span>{% if contract_ids %} {{ cfl.contract(contract_ids[0], "Open in Campfire") }}{% endif %}</p>
 {% elif pledge.campfire_contract_error and not cf_error %}<p class="error" style="margin:0 0 14px">The last try didn't finish. {{ pledge.campfire_contract_error }}</p>{% endif %}
 {% if pledge.campfire_activation_note %}<p class="notice" style="margin:0 0 14px">Campfire says the contract can't be approved yet: {{ pledge.campfire_activation_note }}</p>{% endif %}
 {% if not customer_id %}<p class="muted">Campfire bills this pledge once the donor is linked to a Campfire customer.</p>
@@ -116,7 +118,7 @@
 <div class="grid cols-2">
 <div><h3>Invoices</h3>
 {% if billed.invoices %}<table><tr><th>Invoice</th><th>Date</th><th>Due</th><th class="num">Amount</th><th class="num">Paid</th><th>Status</th></tr>
-{% for i in billed.invoices %}<tr><td>{{ i.invoice_number or i.id }}</td><td>{{ i.invoice_date }}</td><td>{{ i.due_date }}</td><td class="num">{{ i.total_amount|money }}</td><td class="num">{{ i.amount_paid|money }}</td><td>{{ (i.status or "")|replace("_", " ") }}</td></tr>{% endfor %}</table>
+{% for i in billed.invoices %}<tr><td>{{ cfl.invoice(i) }}</td><td>{{ i.invoice_date }}</td><td>{{ i.due_date }}</td><td class="num">{{ i.total_amount|money }}</td><td class="num">{{ i.amount_paid|money }}</td><td>{{ cfl.status(i) }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">None yet.</p>{% endif %}</div>
 <div><h3>Payments</h3>
 {% if billed.payments %}<table><tr><th>Date</th><th>Invoice</th><th>Type</th><th class="num">Amount</th></tr>

@@ -15,6 +15,7 @@ from decimal import Decimal
 from urllib.parse import urlsplit
 
 from .campfire import CampfireClient
+from .config import CAMPFIRE_APP_BASE
 
 INVOICE_PATH = "/coa/api/v1/invoice"
 PAYMENT_PATH = "/coa/api/v1/invoice-payments"
@@ -24,6 +25,16 @@ MAX_PAGES = 50
 
 class InvoiceError(Exception):
     pass
+
+
+def invoice_url(invoice_id: int) -> str:
+    """The invoice's page in Campfire."""
+    return f"{CAMPFIRE_APP_BASE}/accounting/invoices/{int(invoice_id)}"
+
+
+def contract_url(contract_id: int) -> str:
+    """The Revenue 2.0 contract's page in Campfire."""
+    return f"{CAMPFIRE_APP_BASE}/revenue/contracts/{int(contract_id)}"
 
 
 def _pages(client: CampfireClient, path: str, params: dict, scope: str) -> list[dict]:
@@ -114,3 +125,59 @@ def for_contract(conn, contract_id: int | list[int]) -> dict:
             "billed": sum((i["total_amount"] for i in invoices), Decimal(0)),
             "collected": sum((p["amount"] for p in payments), Decimal(0)),
             "synced": synced[0]["at"] if synced else None}
+
+
+def match_schedule(schedule: list[dict], invoices: list[dict]) -> tuple[dict[int, list[dict]], list[dict]]:
+    """Pair each installment with the invoice that bills it: ({seq: invoices}, invoices left over).
+
+    A pair needs the invoice date to be the installment's due date and the amounts to agree. Several
+    invoices on one day count together, since a pledge with a contract per fund gets one from each.
+    Anything less certain stays unpaired, so a payment never links to the wrong invoice.
+    """
+    by_day: dict = {}
+    for i in invoices:
+        by_day.setdefault(i["invoice_date"], []).append(i)
+    matched: dict[int, list[dict]] = {}
+    for r in schedule:
+        day = by_day.get(r["due_date"], [])
+        same_day = [x for x in schedule if x["due_date"] == r["due_date"]]
+        if day and len(same_day) == 1 and sum(i["total_amount"] for i in day) == r["amount"]:
+            matched[r["seq"]] = day
+    used = {i["id"] for day in matched.values() for i in day}
+    return matched, [i for i in invoices if i["id"] not in used]
+
+
+def for_donor(conn, donor_id: int, customer_id: int | None) -> dict:
+    """The donor's contracts (from their pledges and from the invoices read) and contract invoices."""
+    from .staff import rows
+
+    invoices = rows(conn, """SELECT * FROM campfire_invoice WHERE client_id = %s AND revenue_contract IS NOT NULL
+                             AND lower(coalesce(status, '')) <> 'voided' ORDER BY invoice_date DESC, id DESC""",
+                    (customer_id,)) if customer_id else []
+    contracts: dict = {}
+
+    def contract(key, cid, label):
+        return contracts.setdefault(key, {"id": cid, "label": label, "pledges": [], "invoices": 0,
+                                          "billed": Decimal(0), "paid": Decimal(0)})
+
+    for i in invoices:
+        c = contract(i["revenue_contract"], i["revenue_contract"], None)
+        c["label"] = c["label"] or i["contract_label"]
+        c["invoices"] += 1
+        c["billed"] += i["total_amount"]
+        c["paid"] += i["amount_paid"]
+    for p in rows(conn, """
+        SELECT DISTINCT p.id, p.pledge_date, p.campfire_contract_number AS number,
+               coalesce(pc.campfire_contract_id, p.campfire_contract_id) AS contract_id
+        FROM pledge p LEFT JOIN pledge_contract pc ON pc.pledge_id = p.id
+        WHERE p.donor_id = %s ORDER BY p.pledge_date, p.id
+    """, (donor_id,)):
+        if not p["contract_id"] and not p["number"]:
+            continue
+        c = contract(p["contract_id"] or p["number"], p["contract_id"], p["number"])
+        c["pledges"].append(p)
+    for c in contracts.values():
+        c["label"] = c["label"] or f"Contract {c['id']}"
+    synced = rows(conn, "SELECT max(synced_at) AS at FROM campfire_invoice WHERE client_id = %s", (customer_id,)) \
+        if customer_id else []
+    return {"contracts": list(contracts.values()), "invoices": invoices, "synced": synced[0]["at"] if synced else None}
