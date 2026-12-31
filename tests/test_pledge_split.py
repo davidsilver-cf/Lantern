@@ -122,3 +122,55 @@ def test_rate_table_fills_new_pledges_and_a_different_rate_needs_a_reason(app_cl
     pid = int(r.headers["location"].rsplit("/", 1)[1])
     p = staff.rows(conn, "SELECT discount_rate, rate_source, rate_note FROM pledge WHERE id = %s", (pid,))[0]
     assert p == {"discount_rate": Decimal("0.03"), "rate_source": "typed", "rate_note": "Board-guaranteed gift"}
+
+
+@needs_db
+def test_split_pledge_where_it_is_listed(app_client):
+    conn, client = app_client
+    funds = {f["number"]: f["id"] for f in staff.rows(conn, "SELECT id, number FROM fund")}
+    names = {f["number"]: f["name"] for f in staff.rows(conn, "SELECT number, name FROM fund")}
+    donor = conn.execute("INSERT INTO donor (name) VALUES ('Silver') RETURNING id").fetchone()[0]
+    client.post("/allocations/new", data={"name": "Split", "donor_id": str(donor), "fund_id": [str(funds["101"]), str(funds["102"])],
+                                          "pct": ["60", "40"]})
+    alloc = staff.rows(conn, "SELECT id FROM fund_allocation")[0]["id"]
+    r = client.post("/pledges/new", follow_redirects=False,
+                    data={**BASE, "donor_id": str(donor), "allocation_id": str(alloc)})
+    pid = int(r.headers["location"].rsplit("/", 1)[1])
+
+    page = client.get(f"/donors/{donor}").text
+    tile = page.split("<h2>Pledges</h2>")[1].split("</table>")[0]
+    assert "<th>Pledged</th><th class=\"num\">Amount</th><th>Allocation</th><th>Status</th>" in tile
+    assert f'<a href="/pledges/{pid}">2026-12-22</a>' in tile and f'<a href="/allocations/{alloc}">Split</a>' in tile
+    assert "Open" in tile and names["101"] not in tile and names["102"] not in tile
+
+    for number, share in (("101", "$600.00"), ("102", "$400.00")):
+        fund_page = client.get(f"/funds/{funds[number]}").text
+        assert share in fund_page.split('id="open-pledges"')[1].split("</table>")[0]
+    assert "$400.00" in client.get(f"/donors/{donor}/statement?year=2026").text
+    assert "fund 101, 102" in client.get("/gifts/new").text
+
+    # A pledge saved before splits existed still shows its one fund.
+    conn.execute("DELETE FROM pledge_fund WHERE pledge_id = %s", (pid,))
+    assert client.get(f"/donors/{donor}").status_code == 200
+    assert "Silver" in client.get(f"/funds/{funds['101']}").text.split('id="open-pledges"')[1].split("</table>")[0]
+
+
+@needs_db
+def test_donor_pledge_status_and_no_allocation(app_client):
+    conn, client = app_client
+    fund = staff.rows(conn, "SELECT id FROM fund ORDER BY number LIMIT 1")[0]["id"]
+    donor = conn.execute("INSERT INTO donor (name) VALUES ('Reyes') RETURNING id").fetchone()[0]
+    r = client.post("/pledges/new", follow_redirects=False,
+                    data={**BASE, "donor_id": str(donor), "allocation_id": "", "fund_id": str(fund)})
+    pid = int(r.headers["location"].rsplit("/", 1)[1])
+
+    def tile():
+        return client.get(f"/donors/{donor}").text.split("<h2>Pledges</h2>")[1].split("</table>")[0]
+
+    assert "None, one fund" in tile() and "Open" in tile()
+    for status in ("Partly paid", "Paid in full"):
+        client.post("/gifts/new", data={"donor_id": str(donor), "gift_date": "2026-12-23", "method": "check",
+                                        "pledge_id": str(pid), "fund_id": str(fund), "amount": "500"})
+        assert status in tile()
+    conn.execute("UPDATE pledge SET status = 'cancelled' WHERE id = %s", (pid,))
+    assert "Cancelled" in tile()

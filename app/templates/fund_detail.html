@@ -45,7 +45,7 @@
 </dl></div>
 <div class="panel" id="open-pledges"><h2>Open pledges</h2>
 {% if pledges %}<table><tr><th>Donor</th><th>Pledged</th><th class="num">Amount</th></tr>
-{% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.donor }}</a></td><td>{{ p.pledge_date }}</td><td class="num">{{ p.total_amount|money }}</td></tr>{% endfor %}</table>
+{% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.donor }}</a></td><td>{{ p.pledge_date }}</td><td class="num">{{ p.share.amount|money }}{% if p.funds|length > 1 %}<div class="muted">{{ p.share.pct|mixpct }} of {{ p.total_amount|money }}</div>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No open pledges.</p>{% endif %}</div>
 </div>
 <div class="panel" id="distributions"><h2>Distribution requests</h2>
