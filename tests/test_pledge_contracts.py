@@ -81,14 +81,37 @@ def test_even_pledge_becomes_pending_review_contract(conn):
 
 
 @needs_db
-def test_uneven_schedule_is_refused_without_calling_campfire(conn):
-    pid = make_pledge(conn)
-    conn.execute("UPDATE pledge_installment SET amount = amount + 50 WHERE pledge_id = %s AND seq = 1", (pid,))
-    conn.execute("UPDATE pledge_installment SET amount = amount - 50 WHERE pledge_id = %s AND seq = 2", (pid,))
-    client = FakeClient()
-    with pytest.raises(pc.ContractError, match="custom schedule"):
-        pc.create(conn, client, pid, 66745)
-    assert client.posts == []
+def test_uneven_schedule_goes_as_a_custom_schedule_split_by_fund(conn):
+    from app import pledge_split
+
+    pid = make_pledge(conn, total="1000.00", n=3, freq="annual")
+    conn.execute("UPDATE pledge_installment SET amount = amount + 100 WHERE pledge_id = %s AND seq = 1", (pid,))
+    conn.execute("UPDATE pledge_installment SET amount = amount - 100 WHERE pledge_id = %s AND seq = 3", (pid,))
+    f1, f2 = [r[0] for r in conn.execute("SELECT id FROM fund ORDER BY number LIMIT 2").fetchall()]
+    pledge_split.save(conn, pid, [(f1, Decimal("50")), (f2, Decimal("50"))], None)
+
+    class Made(FakeClient):
+        def post(self, path, json=None):
+            self.posts.append((path, json))
+            return httpx.Response(201, json={"id": 4242, "contract_number": "CTR-0000002"})
+
+        def get(self, path, params=None):
+            self.posts.append((path, None))
+            return httpx.Response(200, json={"blocker": "Set revenue dates"})
+
+    client = Made()
+    assert pc.create(conn, client, pid, 66745) == 4242
+    body = client.posts[0][1]
+    assert body["custom_contract_id"] == f"lantern-pledge-{pid}"
+    assert {l["billing_cadence"] for l in body["lines"]} == {"CUSTOM"}
+    sched = body["custom_schedule"]
+    assert len(sched) == 6 and {e["line_key"] for e in sched} == {f"fund-{f1}", f"fund-{f2}"}
+    for l in body["lines"]:
+        assert sum(e["amount"] for e in sched if e["line_key"] == l["key"]) == l["transaction_price"]
+    assert sum(e["amount"] for e in sched) == 1000.0
+    assert client.posts[1][0] == "/rev/api/v1/contracts/4242/activation-check"
+    assert conn.execute("SELECT campfire_contract_number, campfire_activation_note FROM pledge WHERE id = %s",
+                        (pid,)).fetchone() == ("CTR-0000002", "Set revenue dates")
 
 
 @needs_db
