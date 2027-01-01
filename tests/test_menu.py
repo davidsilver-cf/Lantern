@@ -46,3 +46,12 @@ def test_rollforward_page_links_to_working_downloads(app_client):  # noqa: F811
     assert csv == "/rollforward.csv?start=2026-01-01&end=2026-12-31"
     assert client.get(csv).headers["content-type"].startswith("text/csv")
     assert 'action="/reports/rollforward#rollforward"' in page
+
+
+@needs_db
+def test_sidebar_order(app_client):  # noqa: F811
+    _, client = app_client
+    side = re.search(r'<nav class="side">(.*?)<div class="grow">', client.get("/").text, re.S)[1]
+    top = re.sub(r'(<summary>.*?</summary>).*?</details>', r"\1", side, flags=re.S)
+    assert re.findall(r"<(?:a|summary)[^>]*>([^<]+)</(?:a|summary)>", top) == [
+        "Dashboard", "Donors", "Funds", "Pools", "Reports", "Ready to invest", "Distributions"]
