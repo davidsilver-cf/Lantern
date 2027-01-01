@@ -13,6 +13,8 @@ import pytest
 from app import staff
 from app.seed import seed
 
+from .invested import invest_gifts
+
 DB_URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB_URL, reason="TEST_DATABASE_URL not set")
 SCHEMA = (Path(__file__).parent.parent / "app" / "schema.sql").read_text()
@@ -60,6 +62,7 @@ def test_fund_and_pool_transactions(conn):
     for fund, day, amount in [(fund_a, date(2026, 2, 1), 1000), (fund_b, date(2026, 5, 1), 3000)]:
         conn.execute("INSERT INTO gift (donor_id, fund_id, gift_date, amount, method, receipt_number) "
                      "VALUES (%s, %s, %s, %s, 'check', %s)", (donor, fund, day, amount, f"R-{fund}"))
+    invest_gifts(conn)
     save_valuation(conn, pool, date(2026, 3, 31), Decimal("1050"))
     save_valuation(conn, pool, date(2026, 6, 30), Decimal("4200"), income=Decimal("40"))
 

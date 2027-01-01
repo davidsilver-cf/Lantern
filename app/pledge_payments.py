@@ -178,12 +178,10 @@ def receivable_class(gift: dict) -> str:
     return pledge_restriction(gift["restriction"])
 
 
-def late_pools(conn, donation_id: int) -> list[dict]:
-    """Pools this money goes into that are already valued past its date, so their numbers leave it out."""
+def valued_pools(conn, donation_id: int, invested_on) -> list[dict]:
+    """Pools this waiting money goes into that are already valued on or after the day given."""
     return _rows(conn, """
-        SELECT DISTINCT p.id, p.name, last.period_end
-        FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id JOIN pool p ON p.id = gp.pool_id
-        JOIN LATERAL (SELECT max(v.period_end) AS period_end, max(v.created_at) AS saved
-                      FROM pool_valuation v WHERE v.pool_id = p.id AND v.period_end >= g.gift_date) last ON TRUE
-        WHERE coalesce(g.donation_id, g.id) = %s AND last.period_end IS NOT NULL AND g.created_at > last.saved
-        ORDER BY p.name""", (donation_id,))
+        SELECT p.name, max(v.period_end) AS period_end
+        FROM gift_slice s JOIN pool p ON p.id = s.pool_id JOIN pool_valuation v ON v.pool_id = p.id
+        WHERE s.donation_id = %s AND s.entered_on IS NULL AND v.period_end >= %s
+        GROUP BY p.name ORDER BY p.name""", (donation_id, invested_on))

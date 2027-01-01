@@ -7,8 +7,8 @@ from their value at the start of a date range to their value at the end.
 Values only exist at pool valuations, so a range is read off the valuations:
 the beginning is the last valuation before the start date and the ending is the
 last valuation on or before the end date. Everything between comes from the
-valuations whose period ends inside the range. A gift dated in the range but
-after the pool's last valuation shows up once that valuation is saved.
+valuations whose period ends inside the range. A gift shows up at the
+first valuation on or after the day its money was invested; until then it is waiting.
 
 Corpus is historic gift value: every gift that has gone into the pool to date.
 Spending doesn't reduce it, so ending corpus = beginning corpus + contributions.
@@ -222,15 +222,15 @@ def donor_periods(conn, fund_id: int, pool_id: int, unitized: bool) -> dict[int,
         FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
         WHERE a.fund_id = %s AND v.pool_id = %s ORDER BY v.period_end
     """, (fund_id, pool_id))
-    # Each gift slice buys in at the first valuation on or after its date.
+    # Each gift slice buys in at the first valuation on or after the day it was invested.
     gifts = _rows(conn, """
-        SELECT g.donor_id, v.id AS valuation_id, sum(gp.amount) AS amount,
-               sum(gp.amount / nullif(v.unit_value_begin, 0)) AS units
-        FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
+        SELECT g.donor_id, v.id AS valuation_id, sum(g.amount) AS amount,
+               sum(g.amount / nullif(v.unit_value_begin, 0)) AS units
+        FROM gift_slice g
         JOIN LATERAL (SELECT id, unit_value_begin FROM pool_valuation v
-                      WHERE v.pool_id = %s AND v.period_end >= g.gift_date
+                      WHERE v.pool_id = %s AND v.period_end >= g.entered_on
                       ORDER BY v.period_end LIMIT 1) v ON TRUE
-        WHERE g.fund_id = %s GROUP BY g.donor_id, v.id
+        WHERE g.pool_id = %s AND g.fund_id = %s GROUP BY g.donor_id, v.id
     """, (pool_id, pool_id, fund_id))
     by_val: dict[int, dict[int, dict]] = {}
     for g in gifts:
@@ -246,16 +246,16 @@ def donor_periods(conn, fund_id: int, pool_id: int, unitized: bool) -> dict[int,
     else:
         # In an average-daily-balance pool, donors share each period by ADB, as on the valuation page.
         dated_rows = _rows(conn, """
-            SELECT g.donor_id, v.id AS valuation_id, g.gift_date, sum(gp.amount) AS amount
-            FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
+            SELECT g.donor_id, v.id AS valuation_id, g.entered_on, sum(g.amount) AS amount
+            FROM gift_slice g
             JOIN LATERAL (SELECT id FROM pool_valuation v
-                          WHERE v.pool_id = %s AND v.period_end >= g.gift_date
+                          WHERE v.pool_id = %s AND v.period_end >= g.entered_on
                           ORDER BY v.period_end LIMIT 1) v ON TRUE
-            WHERE g.fund_id = %s GROUP BY g.donor_id, v.id, g.gift_date
+            WHERE g.pool_id = %s AND g.fund_id = %s GROUP BY g.donor_id, v.id, g.entered_on
         """, (pool_id, pool_id, fund_id))
         dated: dict[int, dict[int, list]] = {}
         for g in dated_rows:
-            dated.setdefault(g["valuation_id"], {}).setdefault(g["donor_id"], []).append((g["gift_date"], g["amount"]))
+            dated.setdefault(g["valuation_id"], {}).setdefault(g["donor_id"], []).append((g["entered_on"], g["amount"]))
         shares_by_period = pool_math.ownership_series([
             pool_math.FundPeriod(a["opening_balance"], a["contributions"], a["distributions"], a["closing_balance"],
                                  a["gain"], {d: g["amount"] for d, g in by_val.get(a["valuation_id"], {}).items()},

@@ -4,7 +4,9 @@ Each fund has a default pool mix (percentages that add up to 100%). Each gift
 copies that mix when it is recorded, or staff give the gift its own mix, for
 example 100% to one pool for a gift meant for a special use. The gift is split
 into one slice per pool (gift_pool), and each slice buys into its pool: shares
-at the pool's beginning NAV in a unitized pool, ownership in the others.
+at the pool's beginning NAV in a unitized pool, ownership in the others. A slice
+counts in its pool from the day its money is invested (the gift_slice view's
+entered_on); until then it is the fund's cash, waiting.
 
 A pool valuation then allocates results to each fund's position in that pool,
 and donor shares within a position follow the donors' slices in that pool.
@@ -133,7 +135,8 @@ def ensure_defaults(conn) -> None:
 
 def positions(conn, fund_id: int) -> list[dict]:
     """The fund's position in each pool it has a default share in or has ever held:
-    target %, latest value, shares or ownership, NAV, and its share of the fund's value."""
+    target %, latest value, shares or ownership, NAV, and its share of the fund's value.
+    pending: invested since the last valuation; uninvested: received, still waiting to be invested."""
     out = _rows(conn, """
         WITH pools AS (
             SELECT pool_id FROM fund_pool WHERE fund_id = %(f)s
@@ -145,9 +148,10 @@ def positions(conn, fund_id: int) -> list[dict]:
                last.period_end, last.closing_balance, last.units, last.ownership, last.unit_value,
                coalesce((SELECT sum(gp.amount) FROM gift_pool gp JOIN gift g ON g.id = gp.gift_id
                          WHERE g.fund_id = %(f)s AND gp.pool_id = p.id), 0) AS gifts_in,
-               coalesce((SELECT sum(gp.amount) FROM gift_pool gp JOIN gift g ON g.id = gp.gift_id
-                         WHERE g.fund_id = %(f)s AND gp.pool_id = p.id
-                           AND (last.period_end IS NULL OR g.gift_date > last.period_end)), 0) AS pending
+               coalesce((SELECT sum(amount) FROM gift_slice g WHERE g.fund_id = %(f)s AND g.pool_id = p.id
+                         AND (last.period_end IS NULL OR g.entered_on > last.period_end)), 0) AS pending,
+               coalesce((SELECT sum(amount) FROM gift_slice g WHERE g.fund_id = %(f)s AND g.pool_id = p.id
+                         AND g.entered_on IS NULL), 0) AS uninvested
         FROM pools JOIN pool p ON p.id = pools.pool_id
         LEFT JOIN fund_pool fp ON fp.fund_id = %(f)s AND fp.pool_id = p.id
         LEFT JOIN LATERAL (
@@ -168,7 +172,8 @@ def value_history(conn, fund_id: int) -> list[dict]:
 
     Each pool's last value carries forward to dates when only other pools were valued,
     so a fund in a monthly and a quarterly pool still adds up. Flows and results are
-    the fund's lines from the valuations on that date.
+    the fund's lines from the valuations on that date. uninvested is gift money the fund
+    had received by then that wasn't in its pools yet, so total_value = the pools + that cash.
     """
     lines = _rows(conn, """
         SELECT v.pool_id, v.period_end, v.frequency, a.opening_balance, a.contributions, a.distributions, a.gain,
@@ -177,6 +182,7 @@ def value_history(conn, fund_id: int) -> list[dict]:
         WHERE a.fund_id = %s ORDER BY v.period_end, v.pool_id
     """, (fund_id,))
     gifts = _rows(conn, "SELECT gift_date, amount FROM gift WHERE fund_id = %s", (fund_id,))
+    slices = _rows(conn, "SELECT gift_date, entered_on, amount FROM gift_slice WHERE fund_id = %s", (fund_id,))
     last: dict[int, Decimal] = {}
     out: list[dict] = []
     for line in lines:
@@ -194,4 +200,29 @@ def value_history(conn, fund_id: int) -> list[dict]:
         row["closing_balance"] = sum(last.values(), Decimal(0))
     for row in out:
         row["gifts_to_date"] = sum((g["amount"] for g in gifts if g["gift_date"] <= row["period_end"]), Decimal(0))
+        row["uninvested"] = sum((s["amount"] for s in slices if s["gift_date"] <= row["period_end"]
+                                 and (s["entered_on"] is None or s["entered_on"] > row["period_end"])), Decimal(0))
+        row["total_value"] = row["closing_balance"] + row["uninvested"]
     return out
+
+
+def uninvested(conn, *, pool_id: int | None = None, fund_id: int | None = None,
+               donor_id: int | None = None) -> list[dict]:
+    """Gift money received and not yet invested, by gift, for a pool, a fund or a donor."""
+    return _rows(conn, """
+        SELECT g.donation_id, g.gift_date, d.name AS donor, string_agg(DISTINCT f.number || ' ' || f.name, ', ') AS fund,
+               sum(g.amount) AS amount
+        FROM gift_slice g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
+        WHERE g.entered_on IS NULL AND (%(p)s::int IS NULL OR g.pool_id = %(p)s)
+          AND (%(f)s::int IS NULL OR g.fund_id = %(f)s) AND (%(d)s::int IS NULL OR g.donor_id = %(d)s)
+        GROUP BY g.donation_id, g.gift_date, d.name ORDER BY g.gift_date, g.donation_id
+    """, {"p": pool_id, "f": fund_id, "d": donor_id})
+
+
+def release_counted(conn, pool_id: int) -> None:
+    """After a valuation is deleted: gifts no saved valuation counts any more follow the invested date."""
+    conn.execute("""
+        UPDATE gift_pool gp SET counted_from_gift_date = FALSE FROM gift g
+        WHERE g.id = gp.gift_id AND gp.pool_id = %s AND gp.counted_from_gift_date
+          AND NOT EXISTS (SELECT 1 FROM pool_valuation v WHERE v.pool_id = gp.pool_id AND v.period_end >= g.gift_date)
+    """, (pool_id,))

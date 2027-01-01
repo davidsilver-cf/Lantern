@@ -13,6 +13,8 @@ import pytest
 from app import allocations, posting, staff
 from app.seed import seed
 
+from .invested import invest_gifts
+
 DB_URL = os.environ.get("TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB_URL, reason="TEST_DATABASE_URL not set")
 SCHEMA = (Path(__file__).parent.parent / "app" / "schema.sql").read_text()
@@ -108,6 +110,7 @@ def test_fund_in_two_pools_with_a_special_gift(conn):
                            (donor, fund["id"], when, amount)).fetchone()[0]
         allocations.set_gift_slices(conn, gid, D(amount), mix or allocations.all_mixes(conn)[fund["id"]],
                                     custom=mix is not None)
+        invest_gifts(conn)
         return gid
 
     gift(ada, date(2026, 1, 15), "10000")                       # 6,000 to Pool 1, 4,000 to Pool 3
@@ -237,6 +240,7 @@ def test_start_of_period_buy_in_vs_average_daily_balance(conn):
         gid = conn.execute("INSERT INTO gift (donor_id, fund_id, gift_date, amount, method) "
                            "VALUES (%s, %s, %s, %s, 'check') RETURNING id", (ada, fund, when, amount)).fetchone()[0]
         allocations.set_gift_slices(conn, gid, D(amount), {p3["id"]: D("100")}, custom=False)
+        invest_gifts(conn)
 
     gift(f1, date(2026, 1, 1), "1000")
     save_valuation(conn, staff.one(conn, "SELECT * FROM pool WHERE id = %s", (p3["id"],)), date(2026, 1, 31), "1000")

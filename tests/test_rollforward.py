@@ -13,6 +13,8 @@ import pytest
 from app import allocations, rollforward as rf, staff
 from app.seed import seed
 
+from .invested import invest_gifts
+
 DB_URL = os.environ.get("TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB_URL, reason="TEST_DATABASE_URL not set")
 SCHEMA = (Path(__file__).parent.parent / "app" / "schema.sql").read_text()
@@ -101,6 +103,7 @@ def test_pool_fund_and_donor_reports_tie(conn, monkeypatch):
         gid = conn.execute("INSERT INTO gift (donor_id, fund_id, gift_date, amount, method) "
                            "VALUES (%s, %s, %s, %s, 'check') RETURNING id", (donor, fund, when, amount)).fetchone()[0]
         allocations.set_gift_slices(conn, gid, D(amount), allocations.all_mixes(conn)[fund], custom=False)
+        invest_gifts(conn)
 
     def distribution(fund, when, amount):
         did = conn.execute("INSERT INTO distribution (fund_id, amount, purpose, requested_by, status, created_at) "

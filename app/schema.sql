@@ -377,6 +377,33 @@ CREATE TABLE IF NOT EXISTS gift_transfer (
     error           TEXT,
     posted_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- A gift counts in a pool only from the day its money is invested (Dave, 2026-12-31): until
+-- then the cash isn't in the pool's valuation, and counting it would show a false loss.
+-- counted_from_gift_date keeps slices that a valuation saved before this rule already counted;
+-- it is set once, when the column is added, and cleared if that valuation is deleted.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                   AND table_name = 'gift_pool' AND column_name = 'counted_from_gift_date') THEN
+        ALTER TABLE gift_pool ADD COLUMN counted_from_gift_date BOOLEAN NOT NULL DEFAULT FALSE;
+        UPDATE gift_pool gp SET counted_from_gift_date = TRUE FROM gift g
+        WHERE g.id = gp.gift_id AND EXISTS (
+            SELECT 1 FROM pool_valuation v WHERE v.pool_id = gp.pool_id
+            AND v.period_end >= g.gift_date AND v.created_at >= g.created_at);
+    END IF;
+END $$;
+-- Each gift's slice in each pool, and the day it went in (entered_on, NULL while the money
+-- waits). Stock is an investment the day it arrives; sample gifts never post, so they count
+-- from their gift date; everything else goes in on the date of its posted investment entry.
+CREATE OR REPLACE VIEW gift_slice AS
+SELECT g.id AS gift_id, coalesce(g.donation_id, g.id) AS donation_id, g.donor_id, g.fund_id, g.gift_date,
+       gp.pool_id, gp.amount,
+       CASE WHEN g.method = 'stock' OR g.demo OR gp.counted_from_gift_date THEN g.gift_date
+            WHEN t.status = 'posted' THEN t.invested_on END AS entered_on
+FROM gift_pool gp JOIN gift g ON g.id = gp.gift_id
+LEFT JOIN gift_transfer t ON t.donation_id = coalesce(g.donation_id, g.id);
+
 -- Allocation records (Dave, 2026-12-21): a named split across funds, in percents
 -- that add to 100, so staff don't list the funds on every gift or distribution.
 -- A record can belong to a donor; each donor can mark one as their default.
