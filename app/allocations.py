@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from .pools import INITIAL_NAV
+
 CENT = Decimal("0.01")
 HUNDRED = Decimal(100)
 
@@ -146,6 +148,8 @@ def positions(conn, fund_id: int) -> list[dict]:
         )
         SELECT p.id AS pool_id, p.name AS pool, p.unitized, fp.pct AS target,
                last.period_end, last.closing_balance, last.units, last.ownership, last.unit_value,
+               CASE WHEN p.unitized THEN coalesce((SELECT market_value / nullif(total_units, 0) FROM pool_valuation x
+                    WHERE x.pool_id = p.id ORDER BY x.period_end DESC LIMIT 1), %(nav)s) END AS nav,
                coalesce((SELECT sum(gp.amount) FROM gift_pool gp JOIN gift g ON g.id = gp.gift_id
                          WHERE g.fund_id = %(f)s AND gp.pool_id = p.id), 0) AS gifts_in,
                coalesce((SELECT sum(amount) FROM gift_slice g WHERE g.fund_id = %(f)s AND g.pool_id = p.id
@@ -160,9 +164,10 @@ def positions(conn, fund_id: int) -> list[dict]:
             WHERE a.fund_id = %(f)s AND v.pool_id = p.id ORDER BY v.period_end DESC LIMIT 1
         ) last ON TRUE
         ORDER BY fp.pct DESC NULLS LAST, p.name
-    """, {"f": fund_id})
+    """, {"f": fund_id, "nav": INITIAL_NAV})
     total = sum((r["closing_balance"] or Decimal(0) for r in out), Decimal(0))
     for r in out:
+        r["pending_units"] = r["pending"] / r["nav"] if r["unitized"] else None
         r["actual"] = ((r["closing_balance"] or Decimal(0)) / total * HUNDRED) if total else None
     return out
 
