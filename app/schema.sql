@@ -620,19 +620,3 @@ CREATE TABLE IF NOT EXISTS pledge_receipt (
     pledge_id            INTEGER NOT NULL REFERENCES pledge(id) ON DELETE CASCADE,
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
--- Gift acknowledgments emailed to donors (Dave, 2027-01-01). Written before the email service is
--- called; token is the form's one-time key, so one click never sends twice (app/gift_email.py).
-CREATE TABLE IF NOT EXISTS gift_email (
-    id           SERIAL PRIMARY KEY,
-    donation_id  INTEGER NOT NULL REFERENCES gift(id) ON DELETE CASCADE,
-    token        TEXT NOT NULL UNIQUE,
-    to_address   TEXT NOT NULL,
-    subject      TEXT NOT NULL,
-    body         TEXT NOT NULL,
-    status       TEXT NOT NULL DEFAULT 'sending',  -- sending | sent | failed | unknown
-    provider_id  TEXT,
-    error        TEXT,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS gift_email_donation ON gift_email (donation_id);
