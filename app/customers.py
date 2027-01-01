@@ -88,10 +88,17 @@ def customer_payload(donor: dict) -> dict:
     return body
 
 
+def delete_customer(client: CampfireClient, customer_id: int, reason: str) -> None:
+    """Delete a customer. Campfire does it in the background, so 202 is the usual answer."""
+    resp = client.post(f"{VENDOR_PATH}/{customer_id}/delete", json={"reason": reason})
+    if resp.status_code not in (200, 202, 204, 404):
+        raise CustomerError(f"Campfire returned {resp.status_code} deleting customer {customer_id}: {resp.text[:200]}")
+
+
 def create_customer(client: CampfireClient, donor: dict) -> dict:
     """Create the donor's customer in Campfire and return {id, name}."""
     if donor.get("demo"):
-        raise CustomerError("Sample donors are never sent to Campfire.")
+        raise CustomerError("Sample donors go to Campfire with the demo data: Pools, then Demo data in Campfire.")
     resp = client.post(VENDOR_PATH, json=customer_payload(donor))
     if resp.status_code == 403:
         raise CustomerError("Campfire refused to create the customer. Add the vendors:write permission to "

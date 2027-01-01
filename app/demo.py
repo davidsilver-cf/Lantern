@@ -7,7 +7,10 @@ LifeStrategy Moderate Growth), with dividends as income, capital gain distributi
 realized gain, and an advisory fee and custody fee taken out.
 
 Every row it makes is marked demo = TRUE, and "Clear demo data" removes only those rows.
-Nothing here calls Campfire, and demo valuations can't be posted to Campfire.
+Nothing here calls Campfire. app/demo_campfire.py posts the demo months from 2024 on, when asked.
+
+Real gifts can share the pool (Dave, 2027-01-01): demo months stop before the month the first real
+money went in, so that money buys in at the last demo NAV and shares in every valuation after.
 """
 
 from __future__ import annotations
@@ -162,11 +165,16 @@ def load(conn, today: date | None = None) -> dict:
     pid = pool["id"]
     if _rows(conn, "SELECT 1 FROM pool_valuation WHERE pool_id = %s LIMIT 1", (pid,)):
         raise DemoError(f"{POOL_NAME} already has valuations. Demo data only loads into an empty pool.")
-    if _rows(conn, """SELECT 1 FROM gift_pool WHERE pool_id = %s UNION ALL
-                      SELECT 1 FROM distribution_pool dp JOIN distribution x ON x.id = dp.distribution_id
-                      WHERE dp.pool_id = %s AND x.status = 'approved' LIMIT 1""", (pid, pid)):
-        raise DemoError(f"{POOL_NAME} already has gifts or distributions. Demo data only loads into an empty pool.")
-    span = months(today)
+    first_real = _rows(conn, """
+        SELECT min(on_date) AS d FROM (
+            SELECT entered_on AS on_date FROM gift_slice WHERE pool_id = %s
+            UNION ALL
+            SELECT x.created_at::date FROM distribution_pool dp JOIN distribution x ON x.id = dp.distribution_id
+            WHERE dp.pool_id = %s AND x.status = 'approved') m
+    """, (pid, pid))[0]["d"]
+    span = months(min(today, first_real) if first_real else today)
+    if not span:
+        raise DemoError(f"{POOL_NAME} has money of your own from before the demo months, so demo data can't load around it.")
     funds = _funds(conn, pid)
     rng = random.Random(2022)
 
@@ -256,7 +264,7 @@ def clear(conn) -> dict:
     before = status(conn)
     if _rows(conn, "SELECT 1 FROM valuation_journal j JOIN pool_valuation v ON v.id = j.valuation_id "
                    "WHERE v.demo LIMIT 1"):
-        raise DemoError("A demo valuation has journals in Campfire, so demo data can't be cleared here.")
+        raise DemoError("Demo data is in Campfire. Remove it there first, on the Demo data in Campfire page.")
     later = _rows(conn, """
         SELECT p.name FROM pool_valuation v JOIN pool p ON p.id = v.pool_id
         WHERE NOT v.demo AND v.period_end > (SELECT min(period_end) FROM pool_valuation d
