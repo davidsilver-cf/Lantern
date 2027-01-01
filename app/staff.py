@@ -349,6 +349,15 @@ def rollforward_csv(conn, kind: str, key, name: str, start: str | None, end: str
                     headers={"Content-Disposition": f'attachment; filename="rollforward-{slug}-{s}-{e}.csv"'})
 
 
+@staff.get("/reports/rollforward", response_class=HTMLResponse)
+def rollforward_page(request: Request):
+    """Every pool's rollforward on a page of its own; the Dashboard shows the same panel."""
+    with db(request) as conn:
+        rf = rollforward_ctx(request, conn, "all", None, "/reports/rollforward")
+    rf["csv"] = "/rollforward.csv"
+    return render(request, "rollforward.html", nav="rollforward", rf=rf)
+
+
 @staff.get("/rollforward.csv")
 def all_pools_rollforward_csv(request: Request, start: str | None = None, end: str | None = None):
     with db(request) as conn:
@@ -3024,7 +3033,7 @@ def statements_batch(request: Request, year: int | None = None):
         """, (start, end))
         statements = [statement_for(conn, d, chosen) for d in donors_in_year]
         head = letterhead(conn)
-    return render(request, "statement.html", nav="reports", statements=statements, year=chosen,
+    return render(request, "statement.html", nav="statements", statements=statements, year=chosen,
                   years=sorted(set(years) | {chosen}, reverse=True), letterhead=head, donor=None,
                   issued=date.today())
 

@@ -58,6 +58,7 @@ Sign in at `/login` with the `ADMIN_TOKEN` value (Render shows it in the service
 - **Account setup**: the Campfire GL account for each kind of posting (cash, pledges receivable and discount, investments in pools, DAF payable, the three net asset classes, contributions, investment income, realized and unrealized gain/loss, fees, distributions), seeded with the plan's suggested numbers. A CSV download lists the accounts to create in Campfire. Fund restrictions map to the net asset accounts.
 - **Campfire connection**: app credential status, redirect URL, connect button.
 - **Buttons**: a clicked button shows a spinner and says what it's doing, and further clicks are ignored until the page answers (`static/busy.js`). A pledge's page keeps the result of its Campfire contract: the number, or why the last try failed. If Campfire doesn't answer, Lantern says so and whether the request may have gone through.
+- **Sidebar menus**: Donors opens onto All donors, Allocations, Gifts and Pledges; Reports onto its own Dashboard (the giving summary, `/reports`), Year-end statements and Rollforward (every pool, at `/reports/rollforward`). A menu is open on any of its own pages; elsewhere it stays how you left it, saved in the browser (`static/menu.js`).
 - **Theme**: Light, Dark or Auto from the switch at the bottom of the sidebar. Auto follows the computer's setting; the choice is saved in the browser. Charts use their own dark-mode colors, and printing (receipts) is always light.
 
 Nothing is posted to Campfire yet: records show "Not posted" until posting is built.
