@@ -183,7 +183,7 @@ def test_pool_fund_and_donor_reports_tie(conn, monkeypatch):
         page = client.get("/?rf_start=2026-04-01&rf_end=2026-09-30").text
         assert "$29,300.00" in page
         order = [page.index(t) for t in ("Ending valuation", "Gifts this year", "Recent gifts", "Gifts by fund",
-                                         "Value over time", "Return by period", "Rollforward")]
+                                         "Value over time", "Return by period", "<h2>Rollforward")]
         assert order == sorted(order)
         assert "Enter a valuation" not in page and "NAV per share" not in page and "Ending shares" not in page and "Valuation history" not in page
         assert '"/rollforward.csv?start=2026-04-01&amp;end=2026-09-30"' in page

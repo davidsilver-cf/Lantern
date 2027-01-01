@@ -59,6 +59,16 @@ nav.side .brand span { color: var(--brand-dot); }
 nav.side a { color: var(--side-ink); padding: 8px 10px; border-radius: 6px; }
 nav.side a:hover { background: var(--side-hover); text-decoration: none; }
 nav.side a.on { background: var(--side-on); color: #fff; }
+/* Nested menus: a heading that opens onto its pages. Closed, it carries the current page's highlight. */
+nav.side .menu summary { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 6px; cursor: pointer; list-style: none; user-select: none; }
+nav.side .menu summary::-webkit-details-marker { display: none; }
+nav.side .menu summary::after { content: ""; width: 6px; height: 6px; margin-right: 3px; border: solid var(--side-dim); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .12s; }
+nav.side .menu[open] summary::after { transform: rotate(45deg); }
+nav.side .menu summary:hover { background: var(--side-hover); }
+nav.side .menu.has-on summary { color: #fff; }
+nav.side .menu.has-on:not([open]) summary { background: var(--side-on); }
+nav.side .menu a { display: block; margin: 2px 0 0 12px; }
+@media (prefers-reduced-motion: reduce) { nav.side .menu summary::after { transition: none; } }
 nav.side .grow { flex: 1; }
 nav.side form button { width: 100%; text-align: left; background: none; border: 0; color: var(--side-dim); padding: 8px 10px; cursor: pointer; font: inherit; }
 main { padding: 28px 36px; max-width: 1440px; min-width: 0; }

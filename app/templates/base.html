@@ -1,3 +1,9 @@
+{# A sidebar menu that opens onto its pages: (nav value, link, label) for each. Open on any of its own pages. #}
+{% macro menu(key, label, pages) %}{% set inside = nav in pages|map(attribute=0)|list %}<details class="menu{{ ' has-on' if inside }}" data-menu="{{ key }}"{{ ' open' if inside }}>
+      <summary>{{ label }}</summary>
+      {% for id, href, text in pages %}<a href="{{ href }}" class="{{ 'on' if nav == id }}">{{ text }}</a>
+      {% endfor %}
+    </details>{% endmacro %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -14,15 +20,12 @@
   <nav class="side">
     <div class="brand"><img src="/static/img/logo-96.png" alt="" width="34" height="34"><span class="word">Lantern<span>.</span></span></div>
     <a href="/" class="{{ 'on' if nav == 'home' }}">Dashboard</a>
+    {{ menu('donors', 'Donors', [('donors', '/donors', 'All donors'), ('allocations', '/allocations', 'Allocations'), ('gifts', '/gifts', 'Gifts'), ('pledges', '/pledges', 'Pledges')]) }}
     <a href="/funds" class="{{ 'on' if nav == 'funds' }}">Funds</a>
     <a href="/pools" class="{{ 'on' if nav == 'pools' }}">Pools</a>
-    <a href="/donors" class="{{ 'on' if nav == 'donors' }}">Donors</a>
-    <a href="/allocations" class="{{ 'on' if nav == 'allocations' }}">Allocations</a>
-    <a href="/gifts" class="{{ 'on' if nav == 'gifts' }}">Gifts</a>
-    <a href="/pledges" class="{{ 'on' if nav == 'pledges' }}">Pledges</a>
+    {{ menu('reports', 'Reports', [('reports', '/reports', 'Dashboard'), ('statements', '/reports/statements', 'Year-end statements'), ('rollforward', '/reports/rollforward', 'Rollforward')]) }}
     <a href="/invest" class="{{ 'on' if nav == 'invest' }}">Ready to invest</a>
     <a href="/distributions" class="{{ 'on' if nav == 'distributions' }}">Distributions</a>
-    <a href="/reports" class="{{ 'on' if nav == 'reports' }}">Reports</a>
     <div class="grow"></div>
     <a href="/setup/accounts" class="{{ 'on' if nav == 'accounts' }}">Account setup</a>
     <a href="/settings" class="{{ 'on' if nav == 'settings' }}">Campfire connection</a>
@@ -33,6 +36,7 @@
     </div>
     <form method="post" action="/logout"><button>Sign out</button></form>
   </nav>
+  <script src="/static/menu.js"></script>
   <main{% block main_attrs %}{% endblock %}>{% block body %}{% endblock %}</main>
 </div>
 <script src="/static/charts.js" defer></script>
