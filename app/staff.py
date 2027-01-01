@@ -323,6 +323,9 @@ def rollforward_ctx(request: Request, conn, kind: str, key, base: str, today: da
     ctx = rollforward.report(lines, start, end, None if kind == "pool" else "Total")
     if kind == "all":   # shares of different pools don't add up
         ctx["shares"] = False
+    if kind in ("fund", "donor", "pool"):
+        who = {"pool_id": key["id"]} if kind == "pool" else {f"{kind}_id": key}
+        ctx["uninvested"] = sum((u["amount"] for u in allocations.uninvested(conn, **who) if u["gift_date"] <= end), Decimal(0))
     ctx.update(base=base, csv=f"{base.rstrip('/')}/rollforward.csv", presets=rollforward.presets(today, fy_month), error=error,
                label=RF_LABEL[kind], sub=RF_SUB[kind], empty=RF_EMPTY[kind])
     return ctx
@@ -394,7 +397,9 @@ def fund_spending(conn, fund: dict, today: date | None = None) -> tuple[spending
     """
     if fund["is_operating"]:
         return None, None
-    history = [(r["period_end"], r["closing_balance"]) for r in allocations.value_history(conn, fund["id"])]
+    # Cash waiting to be invested is still the fund's: gifts count in corpus from their date, so leaving
+    # it out of the value would make the fund look underwater.
+    history = [(r["period_end"], r["total_value"]) for r in allocations.value_history(conn, fund["id"])]
     start, end = spending.fiscal_year(today or date.today(), fy_end_month(conn))
     gifts = [(r["gift_date"], r["amount"]) for r in rows(conn, "SELECT gift_date, amount FROM gift WHERE fund_id = %s",
                                                          (fund["id"],))]
@@ -479,7 +484,7 @@ def fund_detail(request: Request, fund_id: int):
         d["share"] = d["amount"] / total_gifts if total_gifts else Decimal(0)
     fund_charts = {
         "value": charts.line_chart(labels, [
-            charts.Series("Value in pools", s[0], [p["closing_balance"] for p in periods]),
+            charts.Series("Fund value", s[0], [p["total_value"] for p in periods]),
             charts.Series("Gifts to date", s[1], [p["gifts_to_date"] for p in periods]),
         ], "Fund value over time", w=860, h=300) if periods else None,
         "change": charts.stacked_columns(labels, [
@@ -492,6 +497,7 @@ def fund_detail(request: Request, fund_id: int):
     stats = {
         "total_gifts": total_gifts,
         "growth": sum((p["gain"] for p in periods), Decimal(0)),
+        "uninvested": sum((p["uninvested"] for p in positions), Decimal(0)),
         "pledged": sum((p["share"]["amount"] for p in open_pledges), Decimal(0)),
         "spend": spend.amount if spend else None,
     }
@@ -1081,7 +1087,7 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
         transfer = gift_journals.build_transfer(conn, donation_id)
         transfer_why = gift_journals.transfer_blocker(conn, lines, entry)
         payment = pledge_payments.campfire_payment(conn, donation_id) if gift["pledge_id"] else None
-        late_pools = pledge_payments.late_pools(conn, donation_id)
+        valued = pledge_payments.valued_pools(conn, donation_id, gift["gift_date"])
         tenant, _ = connected_tenant_entity(conn)
         reclass = [{"gift": l, "blocked": restrictions.reclass_blocker(conn, l),
                     "entry": restrictions.build_reclass(conn, l, date.today())}
@@ -1097,7 +1103,7 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
                   entry=entry, blocked=why, connected=tenant is not None, post_error=post_error, posted=posted,
                   transfer=transfer, transfer_blocked=transfer_why, invest_error=invest_error, invested=invested,
                   today=date.today(), reclass=reclass, changes=changes, reclasses=reclasses,
-                  restrict_error=restrict_error, reclassed=reclassed, payment=payment, late_pools=late_pools)
+                  restrict_error=restrict_error, reclassed=reclassed, payment=payment, valued=valued)
 
 
 @staff.post("/gifts/{gift_id}/restriction")
@@ -1961,11 +1967,11 @@ def compute_valuation(conn, pool: dict, period_end: date, market_value: Decimal,
     start = prior["period_end"] if prior else None
     allocations.ensure_defaults(conn)
     dated: dict[int, list] = {}
-    # Each gift's slice for this pool buys in; each distribution draws its slice from this pool.
+    # Each gift's slice for this pool buys in once its money is invested; each distribution draws its slice from this pool.
     for r in rows(conn, """
-        SELECT g.fund_id, g.gift_date AS on_date, gp.amount, 'Gift ' || g.id || ' from ' || d.name AS label
-        FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id JOIN donor d ON d.id = g.donor_id
-        WHERE gp.pool_id = %s AND (%s::date IS NULL OR g.gift_date > %s::date) AND g.gift_date <= %s
+        SELECT g.fund_id, g.entered_on AS on_date, g.amount, 'Gift ' || g.gift_id || ' from ' || d.name AS label
+        FROM gift_slice g JOIN donor d ON d.id = g.donor_id
+        WHERE g.pool_id = %s AND (%s::date IS NULL OR g.entered_on > %s::date) AND g.entered_on <= %s
         UNION ALL
         SELECT x.fund_id, x.created_at::date, -dp.amount, 'Distribution ' || x.id
         FROM distribution x JOIN distribution_pool dp ON dp.distribution_id = x.id
@@ -2172,7 +2178,7 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
                   import_error=import_error, claude_reader=stmt.claude_available(),
                   charts=pool_charts(pool, history, holdings) if history else None,
                   tx=transactions(conn, fund_ids=[f["id"] for f in funds_in], pool_id=pool_id), tx_scope="pool",
-                  accounts=pool_accounts(conn, pool_id),
+                  accounts=pool_accounts(conn, pool_id), uninvested=allocations.uninvested(conn, pool_id=pool_id),
                   rf=rollforward_ctx(request, conn, "pool", pool, f"/pools/{pool_id}"))
 
 
@@ -2528,27 +2534,25 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
         if pool["unitized"]:
             # Each gift bought shares at the beginning NAV of the period it entered the pool.
             gifts = rows(conn, """
-                SELECT g.fund_id, g.donor_id, d.name AS donor, sum(gp.amount / v.unit_value_begin) AS weight
-                FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
-                JOIN donor d ON d.id = g.donor_id
+                SELECT g.fund_id, g.donor_id, d.name AS donor, sum(g.amount / v.unit_value_begin) AS weight
+                FROM gift_slice g JOIN donor d ON d.id = g.donor_id
                 JOIN LATERAL (SELECT unit_value_begin FROM pool_valuation v
-                              WHERE v.pool_id = %s AND v.period_end >= g.gift_date
+                              WHERE v.pool_id = %s AND v.period_end >= g.entered_on
                               ORDER BY v.period_end LIMIT 1) v ON TRUE
-                WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
+                WHERE g.pool_id = %s AND g.entered_on <= %s AND g.fund_id = ANY(%s)
                 GROUP BY g.fund_id, g.donor_id, d.name
             """, (pool_id, pool_id, val["period_end"], fund_ids))
         else:
-            # Each gift belongs to the first valuation on or after its date.
+            # Each gift belongs to the first valuation on or after the day it was invested.
             gifts = rows(conn, """
-                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, g.gift_date,
-                       sum(gp.amount) AS amount
-                FROM gift g JOIN gift_pool gp ON gp.gift_id = g.id AND gp.pool_id = %s
-                JOIN donor d ON d.id = g.donor_id
+                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id, g.entered_on,
+                       sum(g.amount) AS amount
+                FROM gift_slice g JOIN donor d ON d.id = g.donor_id
                 JOIN LATERAL (SELECT id FROM pool_valuation v
-                              WHERE v.pool_id = %s AND v.period_end >= g.gift_date
+                              WHERE v.pool_id = %s AND v.period_end >= g.entered_on
                               ORDER BY v.period_end LIMIT 1) v ON TRUE
-                WHERE g.gift_date <= %s AND g.fund_id = ANY(%s)
-                GROUP BY g.fund_id, g.donor_id, d.name, v.id, g.gift_date
+                WHERE g.pool_id = %s AND g.entered_on <= %s AND g.fund_id = ANY(%s)
+                GROUP BY g.fund_id, g.donor_id, d.name, v.id, g.entered_on
             """, (pool_id, pool_id, val["period_end"], fund_ids))
             history = rows(conn, """
                 SELECT a.*, v.id AS valuation_id, v.period_start, v.period_end, v.share_method AS method
@@ -2573,7 +2577,7 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
                 dated: dict[int, list] = {}
                 for g in mine:
                     totals[g["donor_id"]] = totals.get(g["donor_id"], Decimal(0)) + g["amount"]
-                    dated.setdefault(g["donor_id"], []).append((g["gift_date"], g["amount"]))
+                    dated.setdefault(g["donor_id"], []).append((g["entered_on"], g["amount"]))
                 by_adb = h["method"] != "start" and h["period_start"] is not None
                 periods.append(pool_math.FundPeriod(
                     h["opening_balance"], h["contributions"], h["distributions"], h["closing_balance"], h["gain"],
@@ -2757,6 +2761,7 @@ def pool_valuation_delete(request: Request, pool_id: int, vid: int):
         if rows(conn, "SELECT 1 FROM valuation_journal WHERE valuation_id = %s", (vid,)):
             raise HTTPException(status_code=400, detail="This valuation has journals in Campfire, so it can't be deleted")
         conn.execute("DELETE FROM pool_valuation WHERE id = %s", (vid,))
+        allocations.release_counted(conn, pool_id)
     return RedirectResponse(f"/pools/{pool_id}", status_code=303)
 
 

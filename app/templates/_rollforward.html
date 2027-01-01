@@ -20,6 +20,7 @@
   <a class="btn ghost" href="{{ rf.csv }}?start={{ rf.start }}&amp;end={{ rf.end }}">Download CSV</a>
   <span class="rf-presets">{% for p in rf.presets %}<a href="{{ rf.base }}?rf_start={{ p.start }}&amp;rf_end={{ p.end }}#rollforward" class="{{ 'on' if p.start == rf.start and p.end == rf.end }}">{{ p.label }}</a>{% endfor %}</span>
 </form>
+{% if rf.uninvested %}<p class="callout">Not in these numbers: <b>{{ rf.uninvested|money }}</b> in gifts waiting to be invested.</p>{% endif %}
 {% if rf.error %}<p class="error">{{ rf.error }}</p>{% endif %}
 {% if rf.lines %}<div class="wide"><table class="rf">
 <tr><th>{{ rf.label }}</th><th class="num">Beginning corpus</th><th class="num">Beginning value</th>{% if rf.shares %}<th class="num">Beginning shares</th>{% endif %}

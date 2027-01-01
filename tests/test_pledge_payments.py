@@ -190,4 +190,8 @@ def test_warns_when_the_pool_is_already_valued(pledge):
                     distributions, net_flows, unrealized_gl, gain) VALUES (%s, '2026-12-31', 'monthly', 0, 0, 0, 0, 0, 0, 0)""",
                  (pools["Pool 1"],))
     donation = pledge_payments.record(conn, pid, 71)
-    assert "was already valued through 2026-12-31" in web.get(f"/gifts/{donation}/receipt").text
+    assert "Pool 1 is already valued through 2026-12-31" in web.get(f"/gifts/{donation}/receipt").text
+    posted, client = campfire()
+    with pytest.raises(gift_journals.NotPostable, match="use a later date"):
+        invest(conn, donation, client)
+    assert posted == []

@@ -16,8 +16,9 @@ When the money is invested, a second entry (the transfer, also on a button) move
 A pledge payment has no journal here (Campfire's invoice booked it), but it has this second
 entry, from cash instead of suspense: see app/pledge_payments.py.
 
-The transfer only moves money between balance sheet accounts. Lantern's fund and
-donor numbers already count the gift from its gift date, invested or not.
+The transfer only moves money between balance sheet accounts. Lantern's fund and donor
+totals count the gift from its gift date; its pools count it from the invested date, so cash
+that isn't in a pool's valuation yet can't show up there as a loss (gift_slice in schema.sql).
 
 The debit is one line per fund (a stock gift: one per pool slice, since the shares
 are already an investment). The credit is one line per pool slice of each fund, so
@@ -253,6 +254,10 @@ def post_transfer(conn, client: CampfireClient, donation_id: int, campfire_accou
     e = build_transfer(conn, donation_id, invested_on)
     if e.status is not None:
         return e
+    if valued := pledge_payments.valued_pools(conn, donation_id, invested_on):
+        raise NotPostable("; ".join(f"{p['name']} is already valued through {p['period_end']}" for p in valued)
+                          + ". That valuation left this money out, so use a later date, or delete the valuation, "
+                            "post this, and enter it again.")
     if conn.execute("SELECT 1 FROM gift_reclass WHERE status = 'posting' AND gift_id = ANY(%s)",
                     ([g["id"] for g in gifts],)).fetchone():
         raise NotPostable("A restriction change on this gift is still posting; check Campfire first.")
