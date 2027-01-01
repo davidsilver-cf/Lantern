@@ -3,10 +3,10 @@
 {% block main_attrs %} data-collapsible="donor"{% endblock %}
 {% block body %}
 <div class="head"><div><h1>{{ donor.name }}</h1><div class="sub">{{ DONOR_KINDS[donor.kind] }} · {{ total|money }} given</div></div>
-  <div class="actions"><a class="btn ghost" href="/donors/{{ donor.id }}/edit">Edit</a><a class="btn ghost" href="/donors/{{ donor.id }}/statement">Year-end statement</a><a class="btn ghost" href="/pledges/new?donor_id={{ donor.id }}">New pledge</a><a class="btn" href="/gifts/new?donor_id={{ donor.id }}">Record a gift</a></div></div>
+  <div class="actions"><a class="btn ghost" href="/donors/{{ donor.id }}/edit">Edit</a><a class="btn ghost" href="/donors/{{ donor.id }}/statement">Year-End Statement</a><a class="btn ghost" href="/pledges/new?donor_id={{ donor.id }}">New Pledge</a><a class="btn" href="/gifts/new?donor_id={{ donor.id }}">Record a Gift</a></div></div>
 {% if cf_error %}<p class="error" style="margin:0 0 14px">{{ cf_error }}</p>{% endif %}
 {% if cf_note %}<p class="notice" role="status" style="margin:0 0 14px">{{ cf_note }}</p>{% endif %}
-<div class="grid cols-2">
+<div class="grid cols-2 donor-row">
 <div class="panel"><h2>Contact</h2><dl class="facts">
   <dt>Email</dt><dd>{{ donor.email or "" }}</dd><dt>Phone</dt><dd>{{ donor.phone or "" }}</dd>
   <dt>Address</dt><dd style="white-space:pre-line">{{ donor.address or "" }}</dd>
@@ -25,19 +25,21 @@
   {% if donor.notes %}<dt>Notes</dt><dd>{{ donor.notes }}</dd>{% endif %}
 </dl></div>
 <div class="panel"><h2>Pledges</h2>
-{% if pledges %}<table><tr><th>Pledged</th><th class="num">Amount</th><th>Allocation</th><th>Status</th></tr>
-{% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.pledge_date }}</a></td><td class="num">{{ p.total_amount|money }}</td>
+{% if pledges %}<table><tr><th>Pledged</th><th class="num">Amount</th><th class="num">Remaining</th><th>Allocation</th><th>Status</th></tr>
+{% for p in pledges %}<tr><td><a href="/pledges/{{ p.id }}">{{ p.pledge_date }}</a></td><td class="num">{{ p.total_amount|money }}</td><td class="num">{{ p.remaining|money if p.status == "active" else "—" }}</td>
 <td>{% if p.allocation %}<a href="/allocations/{{ p.allocation_id }}">{{ p.allocation }}</a>{% else %}<span class="muted">{{ "Split across %d funds"|format(p.fund_count) if p.fund_count > 1 else "None, one fund" }}</span>{% endif %}</td>
-<td>{% if p.status != 'active' %}<span class="badge">{{ p.status|capitalize }}</span>{% elif p.paid >= p.total_amount %}<span class="badge ok">Paid in full</span>{% elif p.paid %}<span class="badge accent">Partly paid</span>{% else %}<span class="badge">Open</span>{% endif %}</td></tr>{% endfor %}</table>
+<td>{% if p.status != 'active' %}<span class="badge">{{ p.status|capitalize }}</span>{% elif p.paid >= p.total_amount %}<span class="badge ok">Paid in full</span>{% elif p.paid %}<span class="badge accent">Partly paid</span>{% else %}<span class="badge">Open</span>{% endif %}</td></tr>{% endfor %}
+{% if active_pledges|length > 1 %}<tr class="total"><td>Total{% if active_pledges|length < pledges|length %}<div class="muted">without cancelled</div>{% endif %}</td><td class="num">{{ active_pledges|sum(attribute="total_amount")|money }}</td><td class="num">{{ active_pledges|sum(attribute="remaining")|money }}</td><td colspan="2"></td></tr>{% endif %}</table>
 {% else %}<p class="muted">No pledges.</p>{% endif %}</div>
 </div>
+<div class="grid{% if not donor.demo %} cols-2{% endif %} donor-row">
 {% if not donor.demo %}<div class="panel" id="campfire"><h2>Contracts and invoices</h2><div class="chart-sub">From Campfire, which bills this donor's pledges. Links open in Campfire.</div>
 <div id="live-campfire" data-live>
 {% if campfire.contracts %}<table><tr><th>Contract</th><th>Pledge</th><th class="num">Invoices</th><th class="num">Invoiced</th><th class="num">Paid</th></tr>
 {% for c in campfire.contracts %}<tr><td>{{ cfl.contract(c.id, c.label) }}</td><td>{% for p in c.pledges %}<a href="/pledges/{{ p.id }}">{{ p.pledge_date }}</a>{{ ", " if not loop.last }}{% else %}<span class="muted">Not linked to a pledge</span>{% endfor %}</td><td class="num">{{ c.invoices }}</td><td class="num">{{ c.billed|money }}</td><td class="num">{{ c.paid|money }}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No contracts yet.</p>{% endif %}
 {% if campfire.invoices %}<table style="margin-top:16px"><tr><th>Invoice</th><th>Date</th><th>Due</th><th class="num">Amount</th><th class="num">Paid</th><th>Status</th></tr>
-{% for i in campfire.invoices %}<tr><td>{{ cfl.invoice(i) }}</td><td>{{ i.invoice_date }}</td><td>{{ i.due_date or "" }}</td><td class="num">{{ i.total_amount|money }}</td><td class="num">{{ i.amount_paid|money }}</td><td>{{ cfl.status(i) }}</td></tr>{% endfor %}</table>
+{% for i in campfire.invoices %}<tr><td>{{ cfl.invoice(i) }}</td><td class="nowrap">{{ i.invoice_date }}</td><td class="nowrap">{{ i.due_date or "" }}</td><td class="num">{{ i.total_amount|money }}</td><td class="num">{{ i.amount_paid|money }}</td><td>{{ cfl.status(i) }}</td></tr>{% endfor %}</table>
 {% elif campfire.contracts %}<p class="muted" style="margin:12px 0 0">No invoices yet.</p>{% endif %}
 </div>
 {{ cfl.sync_status(sync, campfire.synced) }}
@@ -47,9 +49,15 @@
 {% if allocs %}<table><tr><th>Name</th><th>Funds</th><th></th></tr>
 {% for a in allocs %}<tr><td><a href="/allocations/{{ a.id }}">{{ a.name }}</a>{% if a.is_default %} <span class="badge ok">Default</span>{% elif not a.donor_id %} <span class="muted">Any donor</span>{% endif %}</td>
 <td>{% for l in a.lines %}{{ l.fund }} {{ l.pct|percent }}{{ ", " if not loop.last }}{% endfor %}</td>
-<td>{% if a.donor_id and not a.is_default %}<form method="post" action="/donors/{{ donor.id }}/default-allocation" class="inline"><input type="hidden" name="allocation_id" value="{{ a.id }}"><button class="linkish">Make default</button></form>{% endif %}</td></tr>{% endfor %}</table>
+<td>{% if a.donor_id and not a.is_default %}<form method="post" action="/donors/{{ donor.id }}/default-allocation" class="inline"><input type="hidden" name="allocation_id" value="{{ a.id }}"><button class="linkish">Make Default</button></form>{% endif %}</td></tr>{% endfor %}</table>
 {% else %}<p class="muted">No allocations yet.</p>{% endif %}
 <p style="margin:10px 0 0"><a href="/allocations/new?donor_id={{ donor.id }}">New allocation for {{ donor.name }}</a></p></div>
+</div>
+<div class="grid cols-history donor-row">
+<div class="panel"><h2>Giving history</h2>
+{% if gifts %}<table><tr><th>Date</th><th>Fund and restriction</th><th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
+{% for g in gifts %}<tr><td>{{ g.gift_date }}</td><td>{{ gift.funds(g) }}<div class="muted">{{ gift.restrictions(g) }}</div></td><td>{{ METHOD_LABELS[g.method] }}</td><td class="nowrap"><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No gifts yet.</p>{% endif %}</div>
 <div class="panel"><h2>Giving by year</h2><div class="chart-sub">Calendar years, the period a donor's tax statement covers</div>
 {% if years %}<div style="max-width:760px;margin-bottom:8px">{{ year_chart }}</div>
 <table><tr><th>Year</th><th class="num">Gifts</th><th class="num">Given</th><th></th></tr>
@@ -57,9 +65,6 @@
 <td class="num">{{ y.count }}</td><td class="num">{{ y.total|money }}</td><td><a href="/donors/{{ donor.id }}/statement?year={{ y.year }}">Statement</a></td></tr>{% endfor %}
 </table>
 {% else %}<p class="muted">No gifts yet.</p>{% endif %}</div>
+</div>
 {% include "_rollforward.html" %}
-<div class="panel"><h2>Giving history</h2>
-{% if gifts %}<table><tr><th>Date</th><th>Fund</th><th>Restriction</th><th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
-{% for g in gifts %}<tr><td>{{ g.gift_date }}</td><td>{{ gift.funds(g) }}</td><td>{{ gift.restrictions(g) }}</td><td>{{ METHOD_LABELS[g.method] }}</td><td><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>
-{% else %}<p class="muted">No gifts yet.</p>{% endif %}</div>
 {% endblock %}

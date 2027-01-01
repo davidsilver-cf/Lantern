@@ -318,3 +318,14 @@ table.jl { margin-top: 12px; }
 table.jl tr.grp th { border-bottom: 0; padding-bottom: 0; }
 table.jl tr.grp th[colspan="4"] { border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 table.jl td.num { white-space: nowrap; }
+
+/* Donor page: panels side by side, stacked on narrow screens; a wide table scrolls in its panel. */
+.cols-history { grid-template-columns: 3fr 2fr; }
+.donor-row > .panel { overflow-x: auto; }
+.donor-row > .panel.minimized { align-self: start; }
+.donor-row td.nowrap, .donor-row td.num { white-space: nowrap; }
+.donor-row tr.total td:first-child { white-space: normal; }
+.donor-row td { font-size: 13px; }
+.donor-row th { font-size: 11px; }
+.donor-row th, .donor-row td { padding-left: 6px; padding-right: 6px; }
+@media screen and (max-width: 1100px) { .donor-row { grid-template-columns: minmax(0, 1fr); } }
