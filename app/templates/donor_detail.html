@@ -32,7 +32,7 @@
 {% if active_pledges|length > 1 %}<tr class="total"><td>Total{% if active_pledges|length < pledges|length %}<div class="muted">without cancelled</div>{% endif %}</td><td class="num">{{ active_pledges|sum(attribute="total_amount")|money }}</td><td class="num">{{ active_pledges|sum(attribute="remaining")|money }}</td><td colspan="2"></td></tr>{% endif %}</table>
 {% else %}<p class="muted">No pledges.</p>{% endif %}</div>
 </div>
-<div class="grid{% if not donor.demo %} cols-2{% endif %} donor-row">
+<div class="grid{% if not donor.demo %} cols-wide-left{% endif %} donor-row">
 {% if not donor.demo %}<div class="panel" id="campfire"><h2>Contracts and invoices</h2><div class="chart-sub">From Campfire, which bills this donor's pledges. Links open in Campfire.</div>
 <div id="live-campfire" data-live>
 {% if campfire.contracts %}<table><tr><th>Contract</th><th>Pledge</th><th class="num">Invoices</th><th class="num">Invoiced</th><th class="num">Paid</th></tr>
@@ -53,7 +53,7 @@
 {% else %}<p class="muted">No allocations yet.</p>{% endif %}
 <p style="margin:10px 0 0"><a href="/allocations/new?donor_id={{ donor.id }}">New allocation for {{ donor.name }}</a></p></div>
 </div>
-<div class="grid cols-history donor-row">
+<div class="grid cols-wide-left donor-row">
 <div class="panel"><h2>Giving history</h2>
 {% if gifts %}<table><tr><th>Date</th><th>Fund and restriction</th><th>Method</th><th>Receipt</th><th class="num">Amount</th><th></th></tr>
 {% for g in gifts %}<tr><td>{{ g.gift_date }}</td><td>{{ gift.funds(g) }}<div class="muted">{{ gift.restrictions(g) }}</div></td><td>{{ METHOD_LABELS[g.method] }}</td><td class="nowrap"><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}</table>

@@ -320,7 +320,7 @@ table.jl tr.grp th[colspan="4"] { border-bottom: 1px solid var(--line); padding-
 table.jl td.num { white-space: nowrap; }
 
 /* Donor page: panels side by side, stacked on narrow screens; a wide table scrolls in its panel. */
-.cols-history { grid-template-columns: 3fr 2fr; }
+.cols-wide-left { grid-template-columns: 3fr 2fr; }
 .donor-row > .panel { overflow-x: auto; }
 .donor-row > .panel.minimized { align-self: start; }
 .donor-row td.nowrap, .donor-row td.num { white-space: nowrap; }
