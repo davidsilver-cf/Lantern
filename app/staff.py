@@ -10,6 +10,7 @@ import dataclasses
 import hashlib
 import hmac
 import json
+import secrets
 from urllib.parse import quote
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -24,7 +25,7 @@ from fastapi.templating import Jinja2Templates
 from . import pledges as pledge_math
 from . import allocations, charts
 from . import customers as cust
-from . import fund_allocations, gift_journals
+from . import fund_allocations, gift_email, gift_journals
 from . import pledge_contracts, pledge_edit, pledge_invoices, pledge_journals, pledge_payments, pledge_rates, pledge_split
 from . import demo as demo_data
 from . import pools as pool_math
@@ -1070,18 +1071,21 @@ def connected_tenant_entity(conn):
 @staff.get("/gifts/{gift_id}/receipt", response_class=HTMLResponse)
 def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, posted: int = 0,
                  invest_error: str | None = None, invested: int = 0,
-                 restrict_error: str | None = None, reclassed: int = 0):
+                 restrict_error: str | None = None, reclassed: int = 0,
+                 email_error: str | None = None, emailed: int = 0, email_form: dict | None = None):
     with db(request) as conn:
         lead = one(conn, "SELECT donation_id FROM gift WHERE id = %s", (gift_id,))
         donation_id = lead["donation_id"] or gift_id
         lines = gift_journals.donation_rows(conn, donation_id)
         gift = one(conn, """
-            SELECT g.*, d.name AS donor, d.address, f.name AS fund
+            SELECT g.*, d.name AS donor, d.address, d.email, f.name AS fund
             FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
             WHERE g.id = %s
         """, (donation_id,))
         gift["total"] = sum((l["amount"] for l in lines), Decimal(0))
         head = letterhead(conn)
+        mail_t = gift_email.template(conn)
+        emails = gift_email.history(conn, donation_id)
         entry = gift_journals.build_entry(conn, donation_id)
         why = gift_journals.blocker(lines)
         transfer = gift_journals.build_transfer(conn, donation_id)
@@ -1104,7 +1108,26 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
                   entry=entry, blocked=why, connected=tenant is not None, post_error=post_error, posted=posted,
                   transfer=transfer, transfer_blocked=transfer_why, invest_error=invest_error, invested=invested,
                   today=date.today(), reclass=reclass, changes=changes, reclasses=reclasses,
-                  restrict_error=restrict_error, reclassed=reclassed, payment=payment, valued=valued)
+                  restrict_error=restrict_error, reclassed=reclassed, payment=payment, valued=valued,
+                  mail=email_form or {"to": gift["email"] or "", **gift_email.draft(mail_t, lines, head)},
+                  mail_receipt=gift_email.receipt_text(gift_email.receipt(lines, head)),
+                  mail_blocked=gift_email.blocker(lines, head), mail_need=gift_email.missing(mail_t),
+                  mail_token=secrets.token_hex(16), emails=emails, email_error=email_error, emailed=emailed)
+
+
+@staff.post("/gifts/{gift_id}/email")
+def gift_email_send(request: Request, gift_id: int, to: str = Form(""), subject: str = Form(""), body: str = Form(""),
+                    token: str = Form("")):
+    """Email the gift's acknowledgment to the donor."""
+    try:
+        with db(request) as conn:
+            donation_id = one(conn, "SELECT coalesce(donation_id, id) AS id FROM gift WHERE id = %s", (gift_id,))["id"]
+            gift_email.send(conn, request.app.state.http, donation_id, gift_journals.donation_rows(conn, donation_id),
+                            letterhead(conn), to=to, subject=subject, body=body, token=token)
+    except gift_email.EmailError as exc:
+        return gift_receipt(request, gift_id, email_error=str(exc),
+                            email_form={"to": to, "subject": subject, "body": body})
+    return RedirectResponse(f"/gifts/{gift_id}/receipt?emailed=1#email", status_code=303)
 
 
 @staff.post("/gifts/{gift_id}/restriction")
@@ -3058,6 +3081,45 @@ async def pledge_rates_save(request: Request):
             return account_page(request, conn, status_code=400, rates_error=str(exc), rate_rows=kept or None)
         pledge_rates.save(conn, parsed, str(form.get("as_of", "")), str(form.get("basis", "")))
     return RedirectResponse("/setup/accounts?rates=1#pledge-rates", status_code=303)
+
+
+# ---------- the gift acknowledgment email ----------
+
+def gift_email_page(request: Request, conn, t: dict, saved=False, error=None, status_code=200):
+    head = letterhead(conn)
+    last = rows(conn, "SELECT coalesce(donation_id, id) AS id FROM gift ORDER BY demo, created_at DESC, id DESC LIMIT 1")
+    lines = gift_journals.donation_rows(conn, last[0]["id"]) if last else [
+        {"donor": "Jordan Ellis", "fund": "101 Scholarship Fund", "amount": Decimal(1000), "gift_date": date.today(),
+         "receipt_number": "R-0000-00000", "method": "check"}]
+    preview = None
+    if not error:
+        d = gift_email.draft(t, lines, {**head, "org_name": head["org_name"] or "Your organization"})
+        d["html"] = gift_email.as_html(d["body"], gift_email.receipt(
+            lines, {**head, "org_name": head["org_name"] or "Your organization"}))
+        preview = d
+    return render(request, "gift_email.html", status_code=status_code, nav="accounts", t=t, fields=gift_email.FIELDS,
+                  need=gift_email.missing(gift_email.template(conn)), saved=saved, error=error, preview=preview,
+                  sample=not last, receipt_number=lines[0]["receipt_number"])
+
+
+@staff.get("/setup/gift-email", response_class=HTMLResponse)
+def gift_email_edit(request: Request, saved: int = 0):
+    with db(request) as conn:
+        return gift_email_page(request, conn, gift_email.template(conn), saved=bool(saved))
+
+
+@staff.post("/setup/gift-email")
+def gift_email_save(request: Request, subject: str = Form(""), body: str = Form(""), from_address: str = Form(""),
+                    reply_to: str = Form(""), action: str = Form("save")):
+    t = {"subject": subject, "body": body, "from": from_address, "reply_to": reply_to}
+    with db(request) as conn:
+        try:
+            if action == "preview":
+                return gift_email_page(request, conn, gift_email.check(t))
+            gift_email.save(conn, t)
+        except gift_email.EmailError as exc:
+            return gift_email_page(request, conn, t, error=str(exc), status_code=400)
+    return RedirectResponse("/setup/gift-email?saved=1", status_code=303)
 
 
 # ---------- Campfire connection ----------

@@ -3,7 +3,7 @@
 {% block title %}Receipt {{ gift.receipt_number }}{% endblock %}
 {% block body %}
 <div class="head noprint"><div><h1>Gift receipt</h1><div class="sub">Print or save as PDF from your browser</div></div>
-  <div class="actions"><a class="btn ghost" href="/donors/{{ gift.donor_id }}">Back to donor</a><button class="btn" onclick="window.print()">Print</button></div></div>
+  <div class="actions"><a class="btn ghost" href="/donors/{{ gift.donor_id }}">Back to donor</a><a class="btn ghost" href="#email">Email to donor</a><button class="btn" onclick="window.print()">Print</button></div></div>
 <div class="receipt">
   {{ head(letterhead) }}
   <h1>Gift acknowledgment</h1>
@@ -16,6 +16,21 @@
   {% if gift.method == 'stock' %}<p>Gift of {{ gift.stock_shares|round(4) }} shares of {{ gift.stock_symbol }}. The amount shown is the fair value on the date of the gift.</p>{% endif %}
   <p>No goods or services were provided in exchange for this contribution.</p>
   <p class="muted">Please keep this receipt for your tax records.</p>
+</div>
+<div class="panel noprint" id="email" style="margin-top:18px"><div class="head" style="margin:0"><h2>Email to donor</h2><a href="/setup/gift-email">Edit the template</a></div>
+  {% if emailed %}<p class="notice">Email sent.</p>{% endif %}
+  {% if email_error %}<p class="error">{{ email_error }}</p>{% endif %}
+  {% if mail_blocked %}<p class="muted">{{ mail_blocked }}</p>{% else %}
+  <form method="post" action="/gifts/{{ gift.id }}/email" class="stack"><input type="hidden" name="token" value="{{ mail_token }}">
+    <label>To<input name="to" value="{{ mail.to }}" placeholder="{{ "This donor has no email address saved" if not mail.to }}" required></label>
+    <label>Subject<input name="subject" value="{{ mail.subject }}" required></label>
+    <label>Message <span class="hint">Changes here are for this gift only. The receipt above is added under it.</span><textarea name="body" rows="12" required>{{ mail.body }}</textarea></label>
+    <div class="actions">{% if not mail_need %}<button class="btn" data-busy="Sending…">{{ "Send again" if emails|selectattr("status", "equalto", "sent")|list else "Send email" }}</button>{% endif %}
+      <button type="button" class="btn{{ " ghost" if not mail_need }}" data-mailto>Open in my email app</button></div>
+    {% if mail_need %}<p class="muted" style="margin:0">Lantern can't send by itself yet. It needs {{ mail_need|join(" and ") }}.</p>{% endif %}</form>
+  <textarea id="receipt-text" hidden>{{ mail_receipt }}</textarea><script src="/static/email.js" defer></script>{% endif %}
+  {% if emails %}<h3>Sent from Lantern</h3><table><tr><th>When</th><th>To</th><th>Subject</th><th></th></tr>
+  {% for m in emails %}<tr><td>{{ m.created_at.date() }}</td><td>{{ m.to_address }}</td><td>{{ m.subject }}</td><td>{% if m.status == "sent" %}<span class="badge ok">Sent</span>{% elif m.status == "failed" %}<span class="badge bad">Not sent</span><div class="muted">{{ m.error }}</div>{% else %}<span class="badge warn">No reply: check Resend</span>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
 </div>
 <div class="panel noprint" id="restriction" style="margin-top:18px"><h2>Restriction</h2>
   <p class="muted">Set when the gift was recorded. Changing the donor's restriction doesn't change it; update it here if the donor agrees to new terms.</p>

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Gift acknowledgment email{% endblock %}
+{% block body %}
+<div class="head"><div><h1>Gift acknowledgment email</h1><div class="sub">The starting message for every gift. You can still change it for one gift before it goes.</div></div>
+  <a class="btn ghost" href="/setup/accounts">Account setup</a></div>
+{% if saved %}<div class="callout saved">Template saved.</div>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<div class="panel"><h2>Template</h2>
+  <form method="post" action="/setup/gift-email" class="stack">
+    <label>Subject<input name="subject" value="{{ t.subject }}" required></label>
+    <label>Message<textarea name="body" rows="14" required>{{ t.body }}</textarea></label>
+    <div><div class="muted">Type these where you want them, and Lantern fills them in for each gift:</div>
+      <table>{% for k, v in fields.items() %}<tr><td><code>{{ "{" ~ k ~ "}" }}</code></td><td>{{ v }}</td></tr>{% endfor %}</table></div>
+    <div class="row">
+      <label>From address <span class="hint">On a domain verified in Resend</span><input name="from_address" type="email" value="{{ t.from }}" placeholder="giving@example.org"></label>
+      <label>Replies go to <span class="hint">Blank: the From address</span><input name="reply_to" type="email" value="{{ t.reply_to }}"></label>
+    </div>
+    <div class="actions"><button class="btn">Save template</button><button class="btn ghost" name="action" value="preview">Preview</button></div>
+  </form>
+</div>
+{% if preview %}<div class="panel" id="preview"><h2>Preview</h2>
+  <p class="muted">{% if sample %}With made-up gift details, since there are no gifts yet.{% else %}Filled in from your latest gift, receipt {{ receipt_number }}.{% endif %} The receipt is always added under your message.</p>
+  <p><b>Subject:</b> {{ preview.subject }}</p>
+  <div style="background:#fff;border:1px solid var(--line);border-radius:10px;padding:24px;max-width:650px">{{ preview.html|safe }}</div></div>{% endif %}
+<div class="panel"><h2>Sending</h2>
+  {% if need %}<p>Lantern can't send by itself yet. It needs {{ need|join(" and ") }}. Until then, each gift's page can open the message in your own email app.</p>
+  {% else %}<p><span class="badge ok">Ready</span> Lantern sends from {{ t.from }} through Resend when you press Send on a gift. Nothing is sent automatically.</p>{% endif %}</div>
+{% endblock %}
