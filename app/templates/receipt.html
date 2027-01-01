@@ -2,8 +2,8 @@
 {% import "_campfire_links.html" as cfl with context %}
 {% block title %}Receipt {{ gift.receipt_number }}{% endblock %}
 {% block body %}
-<div class="head noprint"><div><h1>Gift receipt</h1><div class="sub">Print or save as PDF from your browser</div></div>
-  <div class="actions"><a class="btn ghost" href="/donors/{{ gift.donor_id }}">Back to donor</a><button class="btn" onclick="window.print()">Print</button></div></div>
+<div class="head receipt-head noprint"><h1>Gift receipt</h1>
+  <div class="actions"><a class="btn ghost" href="/donors/{{ gift.donor_id }}">Back to donor</a><button class="btn" onclick="window.print()">Print or save as PDF</button></div></div>
 <div class="receipt">
   {{ head(letterhead) }}
   <h1>Gift acknowledgment</h1>

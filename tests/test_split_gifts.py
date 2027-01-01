@@ -73,3 +73,15 @@ def test_split_stock_gift_shows_its_shares_once(pledge):  # noqa: F811
     assert r.status_code == 303, r.text
     page = web.get(f"/donors/{donor}/statement?year=2026").text
     assert page.count("sh VTI") == 1 and "40.0 sh VTI" in page.replace("40.0000", "40.0")
+
+
+def test_receipt_and_statement_have_a_print_button(pledge):  # noqa: F811
+    """Dave read "Print or save as PDF" on the receipt but couldn't find the button (2027-01-01)."""
+    conn, web, pid, funds, _ = pledge
+    today = date.today()
+    donation = by_hand(conn, web, pid, funds, day=today.isoformat())
+    donor = staff.one(conn, "SELECT donor_id FROM gift WHERE id = %s", (donation,))["donor_id"]
+    for path in (f"/gifts/{donation}/receipt", f"/donors/{donor}/statement?year={today.year}"):
+        page = web.get(path).text
+        assert '<button class="btn" onclick="window.print()">Print or save as PDF</button>' in page, path
+        assert page.count("Print or save as PDF") == 1, path
