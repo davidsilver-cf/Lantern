@@ -22,10 +22,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.templating import Jinja2Templates
 
 from . import pledges as pledge_math
-from . import allocations, charts
+from . import allocations, batch_invest, charts
 from . import customers as cust
 from . import fund_allocations, gift_journals
-from . import pledge_contracts, pledge_edit, pledge_invoices, pledge_journals, pledge_payments, pledge_rates, pledge_split
+from . import pledge_contracts, pledge_differences, pledge_edit, pledge_invoices, pledge_journals, pledge_payments, pledge_rates, pledge_split
 from . import demo as demo_data
 from . import pools as pool_math
 from . import spending
@@ -1091,6 +1091,7 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
         transfer_why = gift_journals.transfer_blocker(conn, lines, entry)
         payment = pledge_payments.campfire_payment(conn, donation_id) if gift["pledge_id"] else None
         valued = pledge_payments.valued_pools(conn, donation_id, gift["gift_date"])
+        differs = pledge_differences.for_payment(conn, donation_id) if gift["pledge_id"] else []
         tenant, _ = connected_tenant_entity(conn)
         reclass = [{"gift": l, "blocked": restrictions.reclass_blocker(conn, l),
                     "entry": restrictions.build_reclass(conn, l, date.today())}
@@ -1107,7 +1108,7 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
                   entry=entry, blocked=why, connected=tenant is not None, post_error=post_error, posted=posted,
                   transfer=transfer, transfer_blocked=transfer_why, invest_error=invest_error, invested=invested,
                   today=date.today(), reclass=reclass, changes=changes, reclasses=reclasses,
-                  restrict_error=restrict_error, reclassed=reclassed, payment=payment, valued=valued)
+                  restrict_error=restrict_error, reclassed=reclassed, payment=payment, valued=valued, differs=differs)
 
 
 @staff.post("/gifts/{gift_id}/restriction")
@@ -1195,6 +1196,56 @@ async def gift_invest(request: Request, gift_id: int):
     return RedirectResponse(f"/gifts/{donation_id}/receipt?invested=1#transfer", status_code=303)
 
 
+@staff.get("/invest", response_class=HTMLResponse)
+def ready_to_invest(request: Request, posted: str = "", problems: list[str] | None = None, ticked: list[int] | None = None,
+                    invested_on: str = "", started: bool = False, done: list[int] | None = None):
+    """Every gift and pledge payment waiting to go into the pools, to post together."""
+    done = done or [int(x) for x in posted.split(",") if x.isdigit()]
+    with db(request) as conn:
+        items = batch_invest.waiting(conn)
+        tenant, _ = connected_tenant_entity(conn)
+        just = rows(conn, """SELECT t.donation_id AS id, t.invested_on, t.campfire_je_id, d.name AS donor, g.receipt_number,
+                                    (SELECT sum(x.amount) FROM gift x WHERE coalesce(x.donation_id, x.id) = t.donation_id) AS amount
+                             FROM gift_transfer t JOIN gift g ON g.id = t.donation_id JOIN donor d ON d.id = g.donor_id
+                             WHERE t.donation_id = ANY(%s) AND t.status = 'posted' ORDER BY g.gift_date, g.id""", (done,))
+    return render(request, "invest.html", status_code=400 if problems and not started else 200, nav="invest",
+                  ready=[w for w in items if not w["blocked"]], not_ready=[w for w in items if w["blocked"]],
+                  connected=tenant is not None, just=just, problems=problems or [], started=started,
+                  ticked=ticked or [], invested_on=invested_on or date.today().isoformat())
+
+
+@staff.post("/invest", response_class=HTMLResponse)
+def invest_together(request: Request, donation: list[int] = Form(default=[]), invested_on: str = Form("")):
+    """Post the investment entry of every ticked gift, one entry each, with one invested date."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    def again(*why: str):
+        return ready_to_invest(request, problems=list(why), ticked=donation, invested_on=invested_on)
+
+    if not donation:
+        return again("Tick at least one gift.")
+    if len(set(donation)) > batch_invest.MOST:
+        return again(f"Post up to {batch_invest.MOST} at a time.")
+    try:
+        when = date.fromisoformat(invested_on)
+    except ValueError:
+        return again("Enter the date the money was invested.")
+    with db(request) as conn:
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return again("Connect a Campfire workspace first.")
+        client = campfire_client(tenant)
+        try:
+            out = batch_invest.post_all(conn, client, donation, coa.fetch_all(client), entity, when)
+        except (coa.CoaError, oauth.OAuthError) as exc:
+            return again(str(exc))
+    if not out.problems:
+        return RedirectResponse(f"/invest?posted={','.join(map(str, out.posted))}", status_code=303)
+    return ready_to_invest(request, problems=out.problems, started=out.started, done=out.posted, invested_on=invested_on,
+                           ticked=[i for i in donation if i not in out.posted])
+
+
 # ---------- pledges ----------
 
 def pledge_form_lists(conn) -> dict:
@@ -1222,6 +1273,8 @@ def pledges(request: Request, status: str = ""):
             FROM pledge p JOIN donor d ON d.id = p.donor_id JOIN fund f ON f.id = p.fund_id
             ORDER BY p.pledge_date DESC, p.id DESC
         """)
+        for p in items:
+            p["differs"] = bool(pledge_differences.find(conn, p["id"]))
     for p in items:
         p["due"] = p["total_amount"] - p["paid"] if p["status"] == "active" else Decimal(0)
     if open_only:
@@ -1513,6 +1566,8 @@ def pledge_detail(request: Request, pledge_id: int):
         billed = pledge_invoices.for_contract(conn, contract_ids) if contract_ids else None
         matched, unmatched = pledge_invoices.match_schedule(sched, billed["invoices"] if billed else [])
         contract_ids = list(dict.fromkeys(contract_ids))
+        differs = [d for d in pledge_differences.find(conn, pledge_id) if d["kind"] != "schedule"]  # the schedule says that
+        lines_unread = pledge_differences.unread(conn, pledge_id)
         pc_info = pledge_contracts.load(conn, pledge_id)
         contract_blocker = pledge_contracts.blocker(pc_info)
         old_contracts = pledge_contracts.old_contracts(pc_info)
@@ -1538,7 +1593,7 @@ def pledge_detail(request: Request, pledge_id: int):
                   time_restricted=any(f["restriction"] == pledge_journals.UNRESTRICTED for f in split),
                   payments=payments, received={p["id"]: p for p in received},
                   to_record=[p for p in received if not p["donation_id"]], paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
-                  sync=sync, matched=matched, unmatched=unmatched, contract_ids=contract_ids,
+                  sync=sync, matched=matched, unmatched=unmatched, differs=differs, lines_unread=lines_unread, contract_ids=contract_ids,
                   contract_blocker=contract_blocker, split=split,
                   contract_name=pledge_contracts.contract_name(pc_info), default_name=pledge_contracts.default_name(pc_info),
                   can_rename=pledge_contracts.can_rename(pc_info), old_contracts=old_contracts,

@@ -14,6 +14,8 @@ from __future__ import annotations
 from decimal import Decimal
 from urllib.parse import urlsplit
 
+from psycopg.types.json import Jsonb
+
 from .campfire import CampfireClient
 from .config import CAMPFIRE_APP_BASE
 
@@ -61,13 +63,22 @@ def _money(v) -> Decimal:
     return Decimal(str(v or 0)).quantize(Decimal("0.01"))
 
 
+def _lines(inv: dict) -> list[dict] | None:
+    """An invoice's lines as Lantern keeps them, or None if Campfire didn't send any."""
+    if not inv.get("lines"):
+        return None
+    return [{"amount": str(_money(l.get("amount"))),
+             "tags": sorted({int(t["id"] if isinstance(t, dict) else t) for t in l.get("tags") or l.get("tag_ids") or []})}
+            for l in inv["lines"]]
+
+
 def known(conn, tenant_id: int, customer_id: int) -> dict[int, tuple]:
     """What Lantern has saved for each of the customer's invoices, to spot what changed. The last
     value says whether the saved payments already add up to what the invoice says was paid."""
     return {r[0]: r[1:] for r in conn.execute("""
         SELECT i.id, i.revenue_contract, i.contract_label, i.invoice_number, i.invoice_date, i.due_date,
                i.total_amount, i.amount_paid, i.amount_due, i.status, i.paid_date,
-               i.amount_paid = coalesce((SELECT sum(p.amount) FROM campfire_invoice_payment p
+               i.lines, i.amount_paid = coalesce((SELECT sum(p.amount) FROM campfire_invoice_payment p
                                          WHERE p.invoice_id = i.id AND p.voided_date IS NULL), 0)
         FROM campfire_invoice i WHERE i.tenant_id = %s AND i.client_id = %s
     """, (tenant_id, customer_id)).fetchall()}
@@ -103,18 +114,18 @@ def save(conn, tenant_id: int, customer_id: int, invoices: list[dict], payments:
         label = " · ".join(str(x) for x in (number, name) if x) or None
         conn.execute("""
             INSERT INTO campfire_invoice (id, tenant_id, client_id, revenue_contract, contract_label, invoice_number,
-                invoice_date, due_date, total_amount, amount_paid, amount_due, status, paid_date)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                invoice_date, due_date, total_amount, amount_paid, amount_due, status, paid_date, lines)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (id) DO UPDATE SET revenue_contract = EXCLUDED.revenue_contract,
                 contract_label = EXCLUDED.contract_label, invoice_number = EXCLUDED.invoice_number,
                 invoice_date = EXCLUDED.invoice_date, due_date = EXCLUDED.due_date,
                 total_amount = EXCLUDED.total_amount, amount_paid = EXCLUDED.amount_paid,
                 amount_due = EXCLUDED.amount_due, status = EXCLUDED.status, paid_date = EXCLUDED.paid_date,
-                synced_at = now()
+                lines = EXCLUDED.lines, synced_at = now()
         """, (int(inv["id"]), tenant_id, customer_id, inv.get("revenue_contract"), label, inv.get("invoice_number"),
               inv.get("invoice_date"), inv.get("due_date"), _money(inv.get("total_amount")),
               _money(inv.get("amount_paid")), _money(inv.get("amount_due")), inv.get("status"),
-              inv.get("paid_date")))
+              inv.get("paid_date"), None if (found := _lines(inv)) is None else Jsonb(found)))
     for invoice_id, found in payments.items():
         for p in found:
             conn.execute("""

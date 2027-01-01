@@ -196,6 +196,17 @@ def transfer_blocker(conn, gifts: list[dict], gift_entry: Entry) -> str | None:
     return None
 
 
+def date_blocker(conn, donation_id: int, gift_date: date, invested_on: date) -> str | None:
+    """Why the money can't be invested on that day, or None."""
+    if invested_on < gift_date:
+        return "The investment date can't be before the gift date."
+    if valued := pledge_payments.valued_pools(conn, donation_id, invested_on):
+        return ("; ".join(f"{p['name']} is already valued through {p['period_end']}" for p in valued)
+                + ". That valuation left this money out, so use a later date, or delete the valuation, "
+                  "post this, and enter it again.")
+    return None
+
+
 def build_transfer(conn, donation_id: int, invested_on: date | None = None) -> Entry:
     from .staff import pool_accounts, rows
 
@@ -250,15 +261,11 @@ def post_transfer(conn, client: CampfireClient, donation_id: int, campfire_accou
     gifts = donation_rows(conn, donation_id)
     if why := transfer_blocker(conn, gifts, build_entry(conn, donation_id)):
         raise NotPostable(why)
-    if invested_on < gifts[0]["gift_date"]:
-        raise NotPostable("The investment date can't be before the gift date.")
     e = build_transfer(conn, donation_id, invested_on)
     if e.status is not None:
         return e
-    if valued := pledge_payments.valued_pools(conn, donation_id, invested_on):
-        raise NotPostable("; ".join(f"{p['name']} is already valued through {p['period_end']}" for p in valued)
-                          + ". That valuation left this money out, so use a later date, or delete the valuation, "
-                            "post this, and enter it again.")
+    if why := date_blocker(conn, donation_id, gifts[0]["gift_date"], invested_on):
+        raise NotPostable(why)
     if conn.execute("SELECT 1 FROM gift_reclass WHERE status = 'posting' AND gift_id = ANY(%s)",
                     ([g["id"] for g in gifts],)).fetchone():
         raise NotPostable("A restriction change on this gift is still posting; check Campfire first.")

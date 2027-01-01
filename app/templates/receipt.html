@@ -63,6 +63,7 @@
   {% elif connected %}<form method="post" action="/gifts/{{ gift.id }}/invest" class="inline"><label>Invested on <input type="date" name="invested_on" value="{{ today }}" min="{{ gift.gift_date }}" required></label> <button class="btn">Post to Campfire</button></form>
   {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
   {% if valued and transfer.status != 'posted' %}<p class="notice" style="margin-top:12px">{% for p in valued %}{{ p.name }} is already valued through {{ p.period_end }}{{ "; " if not loop.last }}{% endfor %}, without this money. Use an invested date after that, or delete the valuation, post this, and enter it again.</p>{% endif %}
+  {% if differs %}<div class="callout" style="margin:12px 0 0"><b>Campfire's invoice and the pledge don't agree.</b><ul style="margin:8px 0">{% for d in differs %}<li>{{ d.invoice }}: {{ d.text }}</li>{% endfor %}</ul>{% if transfer.status == 'posted' %}This entry was posted with this payment's own tags, shown below.{% else %}This entry uses this payment's own tags, shown below. Settle which is right before you post.{% endif %} <a href="/pledges/{{ gift.pledge_id }}#schedule">Open the pledge</a></div>{% endif %}
   {% if invested %}<p class="notice" style="margin-top:12px">Posted to Campfire.</p>{% endif %}
   {% if invest_error %}<p class="error" style="margin-top:12px">{{ invest_error }}</p>{% endif %}
   {{ journal_.lines(transfer) }}
