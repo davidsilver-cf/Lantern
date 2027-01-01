@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "base.html" %}{% import "_journal.html" as journal_ %}
 {% block title %}Pledge discount unwind and releases{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Pledge discount unwind and releases</h1><div class="sub">Each month, the discount on pledges due after a year moves into contribution revenue as the payment dates get closer, and payments on pledges to funds without donor restrictions are released from time restriction. Each is one entry for every posted pledge.</div></div><a class="btn ghost" href="/pledges">Pledges</a></div>
@@ -16,9 +16,7 @@
 {% for x in parts %}<tr><td><a href="/pledges/{{ x.pledge_id }}">{{ x.donor }}</a></td><td>{{ x.from_date }}</td><td>{{ x.through_date }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}
 <tr class="total"><td colspan="3">Total</td><td class="num">{{ parts|sum(attribute='amount')|money }}</td></tr></table>
 <h3 style="margin-top:18px">The entry</h3>
-<div class="wide"><table><tr><th>Fund</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-{% for l in entry.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
-<tr class="total"><td colspan="2">Total</td><td class="num">{{ entry.total|money }}</td><td class="num">{{ entry.total|money }}</td></tr></table></div>
+{{ journal_.lines(entry) }}
 {% else %}<p class="muted" style="margin-top:12px">Only pledges whose own journal is posted, with a discount, unwind here.</p>{% endif %}
 </div>
 {% if history %}<div class="panel"><h2>Posted</h2>
@@ -36,9 +34,7 @@
 {% for x in released %}<tr><td><a href="/pledges/{{ x.pledge_id }}">{{ x.donor }}</a></td><td>{{ x.fund }}</td><td>{{ x.gift_date }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}
 <tr class="total"><td colspan="3">Total</td><td class="num">{{ released|sum(attribute='amount')|money }}</td></tr></table>
 <h3 style="margin-top:18px">The entry</h3>
-<div class="wide"><table><tr><th>Fund</th><th>Account</th><th>Restriction</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-{% for l in release.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ "With Donor Restrictions - Temporary" if l.debit else "Without Donor Restrictions" }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
-<tr class="total"><td colspan="3">Total</td><td class="num">{{ release.total|money }}</td><td class="num">{{ release.total|money }}</td></tr></table></div>
+{{ journal_.lines(release) }}
 {% else %}<p class="muted" style="margin-top:12px">Only payments on pledges whose own journal is posted are released.</p>{% endif %}
 {% if release_history %}<h3 style="margin-top:18px">Posted</h3>
 <table><tr><th>Through</th><th class="num">Payments</th><th class="num">Released</th><th>Campfire</th></tr>

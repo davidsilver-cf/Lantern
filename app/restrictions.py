@@ -154,10 +154,10 @@ def build_reclass(conn, gift: dict, when: date) -> Entry:
               f'Restriction change on gift from {gift["donor"]}, receipt {gift["receipt_number"]}: '
               f"{LABELS[old]} to {LABELS[new]}", f'gift-{gift["id"]}-reclass')
 
-    def add(role, debit, credit, restriction, pool_id=None, with_pool=False):
+    def add(role, debit, credit, restriction, pool_id=None, with_pool=False, pool=None):
         a = roles[role]
         e.lines.append(Line(gift["fund_id"], gift["fund"], role, a["number"] or "", a["name"] or "", debit, credit,
-                            line_tags(conn, gift["fund_id"], pool_id, with_pool, restriction) + extra, restriction))
+                            line_tags(conn, gift["fund_id"], pool_id, with_pool, restriction) + extra, restriction, pool))
 
     zero, amount = Decimal(0), Decimal(gift["amount"]).quantize(CENT)
     add("releases", amount, zero, old)
@@ -166,12 +166,13 @@ def build_reclass(conn, gift: dict, when: date) -> Entry:
         conn, "SELECT 1 FROM gift_transfer WHERE donation_id = %s AND status = 'posted'",
         (gift["donation_id"] or gift["id"],))
     if invested:
-        slices = rows(conn, "SELECT pool_id, amount FROM gift_pool WHERE gift_id = %s ORDER BY amount DESC, pool_id",
-                      (gift["id"],)) or [{"pool_id": None, "amount": amount}]
+        slices = rows(conn, """SELECT gp.pool_id, gp.amount, p.name AS pool FROM gift_pool gp JOIN pool p ON p.id = gp.pool_id
+                               WHERE gp.gift_id = %s ORDER BY gp.amount DESC, gp.pool_id""",
+                      (gift["id"],)) or [{"pool_id": None, "amount": amount, "pool": None}]
         for s in slices:
             a = Decimal(s["amount"]).quantize(CENT)
-            add("investments", a, zero, new, s["pool_id"], True)
-            add("investments", zero, a, old, s["pool_id"], True)
+            add("investments", a, zero, new, s["pool_id"], True, s["pool"])
+            add("investments", zero, a, old, s["pool_id"], True, s["pool"])
     else:
         add("suspense", amount, zero, new)
         add("suspense", zero, amount, old)

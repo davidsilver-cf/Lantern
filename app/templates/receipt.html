@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_letterhead.html" import head %}
+{% extends "base.html" %}{% import "_journal.html" as journal_ %}{% from "_letterhead.html" import head %}
 {% import "_campfire_links.html" as cfl with context %}
 {% block title %}Receipt {{ gift.receipt_number }}{% endblock %}
 {% block body %}
@@ -36,14 +36,13 @@
     {% if x.blocked %}<span class="badge">{{ x.blocked }}</span>
     {% elif connected %}<form method="post" action="/gifts/{{ x.gift.id }}/reclass" class="inline"><label>Entry date <input type="date" name="entry_date" value="{{ today }}" min="{{ gift.gift_date }}" required></label> <button class="btn">Post to Campfire</button></form>
     {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}
-    <div class="wide"><table style="margin-top:12px"><tr><th>Account</th><th>Restriction</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-    {% for l in x.entry.lines %}<tr><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ GIFT_RESTRICTIONS[l.restriction] }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}</table></div></div>{% endfor %}
+    {{ journal_.lines(x.entry, total=False) }}</div>{% endfor %}
   {% if changes or reclasses %}<h3>History</h3><table><tr><th>Date</th><th>Fund</th><th>Change</th><th></th></tr>
   {% for c in changes %}<tr><td>{{ c.changed_at.date() }}</td><td>{{ c.fund }}</td><td>{% if c.from_restriction != c.to_restriction %}{{ GIFT_RESTRICTIONS[c.from_restriction] }} to {{ GIFT_RESTRICTIONS[c.to_restriction]|lower }}{% else %}Wording updated{% endif %}</td><td>{{ c.reason }}</td></tr>{% endfor %}
   {% for c in reclasses %}<tr><td>{{ c.entry_date }}</td><td>{{ c.fund }}</td><td>Reclassified in Campfire to {{ GIFT_RESTRICTIONS[c.to_restriction]|lower }}</td><td><span class="badge ok">JE {{ c.campfire_je_id }}</span></td></tr>{% endfor %}</table>{% endif %}
 </div>
-{% if not gift.pledge_id %}<div class="panel noprint" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal for Campfire</h2>
-  <p class="muted" style="margin:0">One entry for the whole gift. {% if gift.method == 'stock' %}The shares go straight to Investments in pools.{% else %}The money sits in Gifts awaiting investment until it is moved into a pool.{% endif %} Every line carries the donor's Campfire customer and the fund, pool, restriction and Contribution tags; the Endowment Execution ID is <b>{{ entry.execution_id }}</b>.</p></div>
+{% if not gift.pledge_id %}<div class="panel noprint" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Allocations</h2>
+  <p class="muted" style="margin:0">One entry for the whole gift. {% if gift.method == 'stock' %}The shares go straight to Investments in pools.{% else %}The money sits in Gifts awaiting investment until it is moved into a pool.{% endif %} Every line carries the donor's Campfire customer; the Endowment Execution ID is <b>{{ entry.execution_id }}</b>.</p></div>
   <div>{% if entry.status == 'posted' %}<span class="badge ok">Posted · JE {{ entry.campfire_je_id }}</span>
   {% elif entry.status == 'posting' %}<span class="badge warn">Posting started; check Campfire before trying again</span>
   {% elif blocked %}<span class="badge">{{ blocked }}</span>
@@ -51,9 +50,7 @@
   {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
   {% if posted %}<p class="notice" style="margin-top:12px">Posted to Campfire.</p>{% endif %}
   {% if post_error %}<p class="error" style="margin-top:12px">{{ post_error }}</p>{% endif %}
-  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Account</th><th>Restriction</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-  {% for l in entry.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ GIFT_RESTRICTIONS[l.restriction] }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
-  <tr class="total"><td colspan="3">Total</td><td class="num">{{ entry.total|money }}</td><td class="num">{{ entry.total|money }}</td></tr></table></div>
+  {{ journal_.lines(entry) }}
 </div>
 {% endif %}
 {% if gift.method != 'stock' %}
@@ -68,9 +65,7 @@
   {% if valued and transfer.status != 'posted' %}<p class="notice" style="margin-top:12px">{% for p in valued %}{{ p.name }} is already valued through {{ p.period_end }}{{ "; " if not loop.last }}{% endfor %}, without this money. Use an invested date after that, or delete the valuation, post this, and enter it again.</p>{% endif %}
   {% if invested %}<p class="notice" style="margin-top:12px">Posted to Campfire.</p>{% endif %}
   {% if invest_error %}<p class="error" style="margin-top:12px">{{ invest_error }}</p>{% endif %}
-  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Pool</th><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-  {% for l in transfer.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.pool or "" }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
-  <tr class="total"><td colspan="3">Total</td><td class="num">{{ transfer.total|money }}</td><td class="num">{{ transfer.total|money }}</td></tr></table></div>
+  {{ journal_.lines(transfer) }}
 </div>
 {% endif %}
 {% endblock %}

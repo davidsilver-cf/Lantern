@@ -93,27 +93,28 @@ def build_entry(conn, donation_id: int) -> Entry:
               f'Gift from {lead["donor"]}, receipt {lead["receipt_number"]} ({funds})',
               f"gift-{donation_id}")
 
-    def add(g, role, debit, credit, tags):
+    def add(g, role, debit, credit, tags, pool=None):
         acct = roles[role]
         e.lines.append(Line(g["fund_id"], g["fund"], role, acct["number"] or "", acct["name"] or "",
-                            debit, credit, tags, cls(g)))
+                            debit, credit, tags, cls(g), pool))
 
     def cls(g):  # once posted, the class it was posted with
         return g["posted_restriction"] or g["restriction"]
 
     for g in gifts:
-        slices = rows(conn, "SELECT pool_id, amount FROM gift_pool WHERE gift_id = %s ORDER BY amount DESC, pool_id",
-                      (g["id"],)) or [{"pool_id": None, "amount": g["amount"]}]
+        slices = rows(conn, """SELECT gp.pool_id, gp.amount, p.name AS pool FROM gift_pool gp JOIN pool p ON p.id = gp.pool_id
+                               WHERE gp.gift_id = %s ORDER BY gp.amount DESC, gp.pool_id""",
+                      (g["id"],)) or [{"pool_id": None, "amount": g["amount"], "pool": None}]
         amount = Decimal(g["amount"]).quantize(CENT)
         if g["method"] == "stock":
             for s in slices:
                 add(g, "investments", Decimal(s["amount"]).quantize(CENT), Decimal(0),
-                    line_tags(conn, g["fund_id"], s["pool_id"], restriction=cls(g)) + act_tags)
+                    line_tags(conn, g["fund_id"], s["pool_id"], restriction=cls(g)) + act_tags, s["pool"])
         else:
             add(g, "suspense", amount, Decimal(0), line_tags(conn, g["fund_id"], with_pool=False, restriction=cls(g)) + act_tags)
         for s in slices:
             add(g, "contributions", Decimal(0), Decimal(s["amount"]).quantize(CENT),
-                line_tags(conn, g["fund_id"], s["pool_id"], restriction=cls(g)) + act_tags)
+                line_tags(conn, g["fund_id"], s["pool_id"], restriction=cls(g)) + act_tags, s["pool"])
 
     posted = rows(conn, "SELECT * FROM gift_journal WHERE donation_id = %s", (donation_id,))
     if posted:

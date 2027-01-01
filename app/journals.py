@@ -56,7 +56,8 @@ class Line:
     credit: Decimal
     tags: list[int]
     restriction: str | None = None  # the net asset class, where a page shows it
-    pool: str | None = None  # the pool, where a page shows it
+    pool: str | None = None  # the pool the line is about, when it has one
+    labels: dict = field(default_factory=dict)  # tag names for the page (posting.label_tags)
 
 
 @dataclass
@@ -113,7 +114,7 @@ def build_entries(conn, valuation_id: int) -> list[Entry]:
             for role, debit, credit in ((dr, abs(amount), Decimal(0)), (cr, Decimal(0), abs(amount))):
                 acct = accounts[role]
                 e.lines.append(Line(a["fund_id"], a["fund"], role, acct["number"] or "", acct["name"] or "",
-                                    debit, credit, tags))
+                                    debit, credit, tags, pool=val["pool"]))
         if not e.lines:
             continue
         if p := posted.get(process):

@@ -34,7 +34,7 @@ from . import vendors as vendor_sync
 from . import coa
 from . import journals
 from . import reports
-from . import overview, restrictions, rollforward
+from . import overview, posting, restrictions, rollforward
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 COOKIE = "lantern_staff"
@@ -1092,6 +1092,7 @@ def gift_receipt(request: Request, gift_id: int, post_error: str | None = None, 
         reclass = [{"gift": l, "blocked": restrictions.reclass_blocker(conn, l),
                     "entry": restrictions.build_reclass(conn, l, date.today())}
                    for l in lines if restrictions.pending(l)]
+        posting.label_tags(conn, entry, transfer, *(x["entry"] for x in reclass))
         ids = [l["id"] for l in lines]
         changes = rows(conn, """SELECT c.*, f.number || ' ' || f.name AS fund FROM gift_restriction_change c
                                 JOIN gift g ON g.id = c.gift_id JOIN fund f ON f.id = g.fund_id
@@ -1436,6 +1437,7 @@ def pledge_unwind_page(request: Request, through: str | None = None, cf_error: s
         past = pledge_journals.history(conn)
         release, _, released = pledge_journals.build_release(conn, when)
         release_why = pledge_journals.release_blocker(conn, when, today)
+        posting.label_tags(conn, entry, release)
         release_past = pledge_journals.release_history(conn)
         tenant, _ = connected_tenant_entity(conn)
     return render(request, "pledge_unwind.html", nav="pledges", through=when, entry=entry, parts=parts, blocked=why,
@@ -1516,13 +1518,8 @@ def pledge_detail(request: Request, pledge_id: int):
             if customer_id and not contract_ids and not pledge["campfire_contract_number"] else None
         split = pledge_split.funds(conn, pledge_id)
         journal = pledge_journals.build_entry(conn, pledge_id)
+        posting.label_tags(conn, journal)
         journal_blocked = pledge_journals.blocker(pledge_journals.load(conn, pledge_id))
-        line_class = {}
-        for f in split:
-            tag = rows(conn, "SELECT tag_name FROM restriction_tag WHERE restriction = %s",
-                       (pledge_journals.pledge_restriction(f["restriction"]),))
-            line_class[f["fund_id"]] = ((tag[0]["tag_name"] or "") if tag else "") \
-                + (" until paid" if f["restriction"] == pledge_journals.UNRESTRICTED else "")
         restriction_locked = restrictions.pledge_locked(conn, pledge_id)
         edit_blocker = pledge_edit.edit_blocker(conn, pledge_id)
         delete_blocker = pledge_edit.delete_blocker(conn, pledge_id)
@@ -1534,8 +1531,8 @@ def pledge_detail(request: Request, pledge_id: int):
         alloc_name = one(conn, "SELECT name FROM fund_allocation WHERE id = %s", (pledge["allocation_id"],))["name"] \
             if pledge["allocation_id"] else None
     paid = sum((g["amount"] for g in payments), Decimal(0))
-    return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, restriction_locked=restriction_locked, schedule=sched, line_class=line_class,
-                  time_restricted=any(v.endswith("until paid") for v in line_class.values()),
+    return render(request, "pledge_detail.html", nav="pledges", pledge=pledge, restriction_locked=restriction_locked, schedule=sched,
+                  time_restricted=any(f["restriction"] == pledge_journals.UNRESTRICTED for f in split),
                   payments=payments, received={p["id"]: p for p in received},
                   to_record=[p for p in received if not p["donation_id"]], paid=paid, customer_id=customer_id, contracts=contracts, billed=billed,
                   sync=sync, matched=matched, unmatched=unmatched, contract_ids=contract_ids,
@@ -2605,6 +2602,7 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
         a["realized"] = a["realized_gl"]
         trail = adb_trail(conn, vid)
         entries = journals.build_entries(conn, vid)
+        posting.label_tags(conn, *entries)
         connected = bool(rows(conn, "SELECT 1 FROM campfire_connection WHERE revoked_at IS NULL"))
     return render(request, "pool_valuation.html", nav="pools", pool=pool, val=val, prior=prior, trail=trail,
                   summary_=summary, allocs=allocs, donor_rows=donor_rows, is_latest=is_latest,
