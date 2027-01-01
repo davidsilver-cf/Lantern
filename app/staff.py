@@ -234,20 +234,22 @@ def dashboard(request: Request):
               (SELECT count(*) FROM fund) AS funds,
               (SELECT count(*) FROM donor) AS donors,
               (SELECT coalesce(sum(amount), 0) FROM gift WHERE gift_date >= %s) AS gifts_ytd,
-              (SELECT count(*) FROM gift WHERE gift_date >= %s) AS gift_count_ytd,
+              (SELECT count(DISTINCT coalesce(donation_id, id)) FROM gift WHERE gift_date >= %s) AS gift_count_ytd,
               (SELECT coalesce(sum(p.total_amount), 0) - coalesce(sum(paid.amount), 0)
                  FROM pledge p
                  LEFT JOIN LATERAL (SELECT sum(amount) AS amount FROM gift g WHERE g.pledge_id = p.id) paid ON TRUE
                  WHERE p.status = 'active') AS pledges_open,
               (SELECT count(*) FROM distribution WHERE status = 'submitted') AS dist_waiting,
-              (SELECT count(*) FROM gift WHERE campfire_je_id IS NULL) AS unposted
+              (SELECT count(DISTINCT coalesce(donation_id, id)) FROM gift WHERE campfire_je_id IS NULL) AS unposted
         """, (year_start, year_start))
-        recent = rows(conn, """
-            SELECT g.id, g.gift_date, g.amount, g.method, d.name AS donor, d.id AS donor_id,
+        recent = reports.donations(rows(conn, """
+            SELECT g.id, g.donation_id, g.gift_date, g.amount, g.method, d.name AS donor, d.id AS donor_id,
                    f.number || ' ' || f.name AS fund, g.campfire_je_id
             FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
-            ORDER BY g.gift_date DESC, g.id DESC LIMIT 8
-        """)
+            WHERE coalesce(g.donation_id, g.id) IN (
+                SELECT coalesce(donation_id, id) FROM gift GROUP BY 1 ORDER BY max(gift_date) DESC, max(id) DESC LIMIT 8)
+            ORDER BY g.gift_date DESC, g.id DESC
+        """))
         by_fund = rows(conn, """
             SELECT f.id, f.number, f.name, coalesce(sum(g.amount), 0) AS given
             FROM fund f LEFT JOIN gift g ON g.fund_id = f.id
@@ -853,7 +855,7 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None, c
     chart_years = list(reversed(years))[-10:]
     year_chart = charts.bar_columns([y["label"] for y in chart_years], [y["total"] for y in chart_years],
                                     "Given", h=200) if years else None
-    return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=gifts,
+    return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=reports.donations(gifts),
                   pledges=donor_pledges, total=total, years=years, year_chart=year_chart, rf=rf,
                   cf_error=cf_error, cf_note=cf_note, campfire=campfire, sync=sync, cf_linked=linked[0] if linked else None,
                   allocs=allocs, **cc)
@@ -897,7 +899,7 @@ def gifts(request: Request, posted: str = ""):
             WHERE NOT %s OR g.campfire_je_id IS NULL
             ORDER BY g.gift_date DESC, g.id DESC
         """, (unposted,))
-    return render(request, "gifts.html", nav="gifts", gifts=items, unposted=unposted)
+    return render(request, "gifts.html", nav="gifts", gifts=reports.donations(items), unposted=unposted)
 
 
 @staff.get("/gifts/new", response_class=HTMLResponse)
@@ -2895,7 +2897,7 @@ def letterhead(conn) -> dict:
 
 def report_gifts(conn, start: date | None = None, end: date | None = None, donor_id: int | None = None) -> list[dict]:
     return rows(conn, """
-        SELECT g.id, g.gift_date, g.amount, g.method, g.stock_symbol, g.stock_shares, g.receipt_number,
+        SELECT g.id, g.donation_id, g.gift_date, g.amount, g.method, g.stock_symbol, g.stock_shares, g.receipt_number,
                g.pledge_id, g.donor_id, d.name AS donor, g.fund_id, f.number || ' ' || f.name AS fund
         FROM gift g JOIN donor d ON d.id = g.donor_id JOIN fund f ON f.id = g.fund_id
         WHERE (%(start)s::date IS NULL OR g.gift_date >= %(start)s)
@@ -2923,7 +2925,7 @@ def statement_for(conn, donor: dict, year: int) -> dict:
         balance = reports.pledge_position(p["total_amount"], p["paid"])
         if balance > 0:
             open_pledges.append({**p, "balance": balance})
-    return {"donor": donor, "year": year, "start": start, "end": end, "gifts": gifts,
+    return {"donor": donor, "year": year, "start": start, "end": end, "gifts": reports.donations(gifts),
             "total": sum((g["amount"] for g in gifts), Decimal(0)),
             "funds": sorted(funds.items(), key=lambda kv: (-kv[1], kv[0])), "pledges": open_pledges}
 

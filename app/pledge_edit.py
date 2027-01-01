@@ -24,7 +24,7 @@ def _journal(conn, pledge_id: int) -> str | None:
 
 
 def paid(conn, pledge_id: int) -> tuple[int, Decimal]:
-    return conn.execute("SELECT count(*), coalesce(sum(amount), 0) FROM gift WHERE pledge_id = %s", (pledge_id,)).fetchone()
+    return conn.execute("SELECT count(DISTINCT coalesce(donation_id, id)), coalesce(sum(amount), 0) FROM gift WHERE pledge_id = %s", (pledge_id,)).fetchone()
 
 
 def edit_blocker(conn, pledge_id: int) -> str | None:

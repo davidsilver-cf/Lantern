@@ -352,6 +352,8 @@ def post_release(conn, client: CampfireClient, through: date, campfire_accounts:
 
 
 def release_history(conn) -> list[dict]:
-    return _rows(conn, """SELECT r.*, coalesce(sum(l.amount), 0) AS amount, count(l.gift_id) AS payments
+    return _rows(conn, """SELECT r.*, coalesce(sum(l.amount), 0) AS amount,
+                                 count(DISTINCT coalesce(g.donation_id, g.id)) AS payments
                           FROM pledge_release r LEFT JOIN pledge_release_line l ON l.release_id = r.id
+                          LEFT JOIN gift g ON g.id = l.gift_id
                           GROUP BY r.id ORDER BY r.through_date DESC""")

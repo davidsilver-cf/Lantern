@@ -40,6 +40,26 @@ def year_label(year: int, basis: str, fy_end_month: int) -> str:
     return str(year)
 
 
+def donation_id(g: dict) -> int:
+    """The gift a fund line belongs to. Money split across funds is one gift with a line per fund."""
+    return g.get("donation_id") or g["id"]
+
+
+def donations(lines: list[dict]) -> list[dict]:
+    """Fund lines as whole gifts, in the same order: the amount is the gift's total, and "lines" holds its funds.
+
+    A split gift's stock_shares is the whole gift's on every line, so it is never added up.
+    """
+    out: dict[int, dict] = {}
+    for g in lines:
+        whole = out.setdefault(donation_id(g), {**g, "id": donation_id(g), "amount": Decimal(0), "lines": []})
+        whole["amount"] += g["amount"]
+        whole["lines"].append(g)
+    for whole in out.values():
+        whole["lines"].sort(key=lambda g: g["id"])
+    return list(out.values())
+
+
 @dataclass
 class Grid:
     """Totals by row (a donor or a fund) and year, with row, column and grand totals."""
@@ -54,11 +74,20 @@ class Grid:
 def grid(gifts: list[dict], years: list[int], basis: str, fy_end_month: int, key: str, name: str) -> Grid:
     """Group gifts into one row per `key` with a column per year, largest total first.
 
-    Each gift needs gift_date, amount, and the `key` and `name` fields.
-    Gifts outside `years` are left out.
+    Each gift line needs id, donation_id, gift_date, amount, and the `key` and `name` fields.
+    Gifts outside `years` are left out. A gift split across funds counts once in each row it
+    touches and once in the totals, so the counts by fund can add up to more than their total.
     """
     out = Grid(years=years, col_totals={y: Decimal(0) for y in years}, col_counts={y: 0 for y in years})
     by_key: dict = {}
+    seen: set = set()
+
+    def first(*where) -> int:
+        """1 the first time a gift shows up somewhere, then 0."""
+        new = where not in seen
+        seen.add(where)
+        return int(new)
+
     for g in gifts:
         y = year_of(g["gift_date"], basis, fy_end_month)
         if y not in out.col_totals:
@@ -67,14 +96,14 @@ def grid(gifts: list[dict], years: list[int], basis: str, fy_end_month: int, key
         if row is None:
             row = by_key[g[key]] = {"key": g[key], "name": g[name], "by_year": {yy: Decimal(0) for yy in years},
                                     "count": 0, "total": Decimal(0)}
-        amount = Decimal(g["amount"])
+        amount, gift = Decimal(g["amount"]), donation_id(g)
         row["by_year"][y] += amount
-        row["count"] += 1
+        row["count"] += first("row", g[key], gift)
         row["total"] += amount
         out.col_totals[y] += amount
-        out.col_counts[y] += 1
+        out.col_counts[y] += first("year", y, gift)
         out.total += amount
-        out.count += 1
+        out.count += first("all", gift)
     out.rows = sorted(by_key.values(), key=lambda r: (-r["total"], r["name"]))
     return out
 
@@ -82,7 +111,7 @@ def grid(gifts: list[dict], years: list[int], basis: str, fy_end_month: int, key
 def by_year(gifts: list[dict], basis: str, fy_end_month: int) -> list[dict]:
     """One row per year that has gifts, newest first: count, funds, total, largest gift."""
     years: dict[int, dict] = {}
-    for g in gifts:
+    for g in donations(gifts):
         y = year_of(g["gift_date"], basis, fy_end_month)
         row = years.setdefault(y, {"year": y, "label": year_label(y, basis, fy_end_month), "count": 0,
                                    "total": Decimal(0), "largest": Decimal(0), "funds": {}})
@@ -90,7 +119,8 @@ def by_year(gifts: list[dict], basis: str, fy_end_month: int) -> list[dict]:
         row["count"] += 1
         row["total"] += amount
         row["largest"] = max(row["largest"], amount)
-        row["funds"][g["fund"]] = row["funds"].get(g["fund"], Decimal(0)) + amount
+        for line in g["lines"]:
+            row["funds"][line["fund"]] = row["funds"].get(line["fund"], Decimal(0)) + line["amount"]
     out = sorted(years.values(), key=lambda r: -r["year"])
     for row in out:
         row["funds"] = sorted(row["funds"].items(), key=lambda kv: (-kv[1], kv[0]))
