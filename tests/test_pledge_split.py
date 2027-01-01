@@ -139,7 +139,7 @@ def test_split_pledge_where_it_is_listed(app_client):
 
     page = client.get(f"/donors/{donor}").text
     tile = page.split("<h2>Pledges</h2>")[1].split("</table>")[0]
-    assert "<th>Pledged</th><th class=\"num\">Amount</th><th>Allocation</th><th>Status</th>" in tile
+    assert "<th>Pledged</th><th class=\"num\">Amount</th><th class=\"num\">Remaining</th><th>Allocation</th><th>Status</th>" in tile
     assert f'<a href="/pledges/{pid}">2026-12-22</a>' in tile and f'<a href="/allocations/{alloc}">Split</a>' in tile
     assert "Open" in tile and names["101"] not in tile and names["102"] not in tile
 
@@ -168,12 +168,20 @@ def test_donor_pledge_status_and_no_allocation(app_client):
         return client.get(f"/donors/{donor}").text.split("<h2>Pledges</h2>")[1].split("</table>")[0]
 
     assert "None, one fund" in tile() and "Open" in tile()
-    for status in ("Partly paid", "Paid in full"):
+    assert tile().count('<td class="num">$1,000.00</td>') == 2  # nothing paid: all of it remains
+    for status, remaining in (("Partly paid", "$500.00"), ("Paid in full", "$0.00")):
         client.post("/gifts/new", data={"donor_id": str(donor), "gift_date": "2026-12-23", "method": "check",
                                         "pledge_id": str(pid), "fund_id": str(fund), "amount": "500"})
-        assert status in tile()
+        assert status in tile() and f'<td class="num">{remaining}</td>' in tile()
     conn.execute("UPDATE pledge SET status = 'cancelled' WHERE id = %s", (pid,))
-    assert "Cancelled" in tile()
+    assert "Cancelled" in tile() and '<td class="num">—</td>' in tile()
+
+    # Two or more live pledges get a total, which leaves the cancelled one out.
+    new = {**BASE, "donor_id": str(donor), "allocation_id": "", "fund_id": str(fund)}
+    client.post("/pledges/new", data=new)
+    assert 'class="total"' not in tile()
+    client.post("/pledges/new", data={**new, "total_amount": "3000"})
+    assert "without cancelled" in tile() and tile().count('<td class="num">$4,000.00</td>') == 2
 
 
 @needs_db
