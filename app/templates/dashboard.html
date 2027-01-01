@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_posted.html" import posted %}
+{% extends "base.html" %}{% from "_posted.html" import posted %}{% import "_gift.html" as gift with context %}
 {% block title %}Dashboard{% endblock %}
 {% block main_attrs %} data-collapsible="dashboard"{% endblock %}
 {% block body %}
@@ -15,15 +15,15 @@
 </div>
 {% endif %}
 <div class="grid cols-4" style="margin-bottom:18px">
-  <div class="stat"><div class="label"><a class="drill" href="/gifts?from={{ year_start }}">Gifts this year</a></div><div class="value">{{ stats.gifts_ytd|money }}</div><div class="note">{{ stats.gift_count_ytd }} gifts</div></div>
+  <div class="stat"><div class="label"><a class="drill" href="/gifts?from={{ year_start }}">Gifts this year</a></div><div class="value">{{ stats.gifts_ytd|money }}</div><div class="note">{{ stats.gift_count_ytd }} gift{{ "" if stats.gift_count_ytd == 1 else "s" }}</div></div>
   <div class="stat"><div class="label"><a class="drill" href="/pledges?status=open">Open pledges</a></div><div class="value">{{ stats.pledges_open|money }}</div><div class="note">Still to be paid</div></div>
   <div class="stat"><div class="label"><a class="drill" href="/distributions?status=submitted">Distributions waiting</a></div><div class="value">{{ stats.dist_waiting }}</div><div class="note">For approval in Campfire</div></div>
-  <div class="stat"><div class="label">Funds · donors</div><div class="value"><a href="/funds" aria-label="{{ stats.funds }} funds">{{ stats.funds }}</a> · <a href="/donors" aria-label="{{ stats.donors }} donors">{{ stats.donors }}</a></div><div class="note"><a href="/gifts?posted=no">{{ stats.unposted }} gifts not posted yet</a></div></div>
+  <div class="stat"><div class="label">Funds · donors</div><div class="value"><a href="/funds" aria-label="{{ stats.funds }} funds">{{ stats.funds }}</a> · <a href="/donors" aria-label="{{ stats.donors }} donors">{{ stats.donors }}</a></div><div class="note"><a href="/gifts?posted=no">{{ stats.unposted }} gift{{ "" if stats.unposted == 1 else "s" }} not posted yet</a></div></div>
 </div>
 <div class="grid cols-2">
   <div class="panel"><h2>Recent gifts</h2>
     {% if recent %}<table><tr><th>Date</th><th>Donor</th><th>Fund</th><th class="num">Amount</th><th></th></tr>
-    {% for g in recent %}<tr><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td><td>{{ g.fund }}</td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}
+    {% for g in recent %}<tr><td>{{ g.gift_date }}</td><td><a href="/donors/{{ g.donor_id }}">{{ g.donor }}</a></td><td>{{ gift.funds(g) }}</td><td class="num">{{ g.amount|money }}</td><td>{{ posted(g.campfire_je_id) }}</td></tr>{% endfor %}
     </table>{% else %}<p class="muted">No gifts yet. <a href="/donors/new">Add a donor</a>, then record their gift.</p>{% endif %}
   </div>
   <div class="panel"><h2>Gifts by fund</h2>

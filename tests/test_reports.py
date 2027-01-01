@@ -33,11 +33,11 @@ def test_fiscal_years_are_named_for_the_year_they_end():
 
 def test_grid_and_by_year():
     gifts = [
-        {"gift_date": date(2025, 3, 1), "amount": Decimal("100"), "donor_id": 1, "donor": "Ada", "fund": "101 A"},
-        {"gift_date": date(2026, 3, 1), "amount": Decimal("250"), "donor_id": 1, "donor": "Ada", "fund": "102 B"},
-        {"gift_date": date(2026, 8, 1), "amount": Decimal("50"), "donor_id": 1, "donor": "Ada", "fund": "101 A"},
-        {"gift_date": date(2026, 9, 1), "amount": Decimal("500"), "donor_id": 2, "donor": "Bo", "fund": "101 A"},
-        {"gift_date": date(2020, 1, 1), "amount": Decimal("999"), "donor_id": 3, "donor": "Old", "fund": "101 A"},
+        {"id": 1, "gift_date": date(2025, 3, 1), "amount": Decimal("100"), "donor_id": 1, "donor": "Ada", "fund": "101 A"},
+        {"id": 2, "gift_date": date(2026, 3, 1), "amount": Decimal("250"), "donor_id": 1, "donor": "Ada", "fund": "102 B"},
+        {"id": 3, "gift_date": date(2026, 8, 1), "amount": Decimal("50"), "donor_id": 1, "donor": "Ada", "fund": "101 A"},
+        {"id": 4, "gift_date": date(2026, 9, 1), "amount": Decimal("500"), "donor_id": 2, "donor": "Bo", "fund": "101 A"},
+        {"id": 5, "gift_date": date(2020, 1, 1), "amount": Decimal("999"), "donor_id": 3, "donor": "Old", "fund": "101 A"},
     ]
     g = reports.grid(gifts, [2025, 2026], "calendar", 6, "donor_id", "donor")
     assert [r["name"] for r in g.rows] == ["Bo", "Ada"]           # largest total first; 2020 left out
@@ -121,6 +121,8 @@ def test_report_pages(conn, monkeypatch):
     add_gift(conn, ada, f1, date(2026, 3, 1), 1200)
     add_gift(conn, ada, f1, date(2025, 3, 1), 800)
 
+    recent_years = reports.recent_years  # the years below are fixed, so the test's today is too
+    monkeypatch.setattr(reports, "recent_years", lambda today, *args: recent_years(date(2026, 12, 19), *args))
     monkeypatch.setenv("DATABASE_URL", DB_URL + ("&" if "?" in DB_URL else "?") + "options=-csearch_path%3Drep_test")
     for k, v in {"ADMIN_TOKEN": "admin", "TOKEN_ENCRYPTION_KEY": "k", "APP_BASE_URL": "https://lantern.example.com"}.items():
         monkeypatch.setenv(k, v)

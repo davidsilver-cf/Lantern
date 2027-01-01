@@ -1,0 +1,7 @@
+{# A gift's funds and restrictions in lists: one gift is one row, with its split underneath. #}
+{% macro funds(g, link=false) -%}
+{% for l in g.lines %}<div>{% if link %}<a href="/funds/{{ l.fund_id }}">{{ l.fund }}</a>{% else %}{{ l.fund }}{% endif %}{% if g.lines|length > 1 %} <span class="muted">{{ l.amount|money }}</span>{% endif %}</div>{% endfor %}
+{%- endmacro %}
+{% macro restrictions(g) -%}
+{% if g.lines|map(attribute="restriction")|unique|list|length > 1 %}{% for l in g.lines %}<div>{{ GIFT_RESTRICTIONS[l.restriction] if l.restriction }}</div>{% endfor %}{% else %}{{ GIFT_RESTRICTIONS[g.restriction] if g.restriction }}{% endif %}
+{%- endmacro %}
