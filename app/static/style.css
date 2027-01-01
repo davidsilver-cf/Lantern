@@ -124,6 +124,11 @@ dl.facts dd { margin: 0; }
 .login .panel { width: 360px; }
 .receipt { max-width: 680px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 40px; }
 .receipt h1 { font-size: 20px; }
+/* Keeps the print button over the page it prints, not at the far edge of a wide screen */
+.receipt-head { max-width: 680px; flex-wrap: wrap; }
+.receipt-head.wide { max-width: 760px; }
+.receipt-head .actions { flex-wrap: wrap; }
+.receipt-head .btn { white-space: nowrap; }
 @media print { nav.side, .noprint { display: none; } .shell { display: block; } main { padding: 0; } .receipt { border: 0; } }
 td:first-child { white-space: nowrap; }
 table.summary { max-width: 760px; }
