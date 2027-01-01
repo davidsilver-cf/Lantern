@@ -13,6 +13,7 @@ import json
 from urllib.parse import quote
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -140,6 +141,17 @@ def require_staff(request: Request) -> None:
 
 router = APIRouter()
 staff = APIRouter(dependencies=[Depends(require_staff)])
+
+
+@lru_cache(maxsize=None)
+def asset(name: str) -> str:
+    """A static file's address with a fingerprint of its contents, so a browser fetches it again
+    when a release changes it and never pairs new pages with old styles or scripts."""
+    data = (Path(__file__).parent / "static" / name).read_bytes()
+    return f"/static/{name}?v={hashlib.sha256(data).hexdigest()[:10]}"
+
+
+TEMPLATES.env.globals["asset"] = asset
 
 
 def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
