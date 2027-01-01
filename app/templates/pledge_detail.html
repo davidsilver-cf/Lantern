@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_campfire_links.html" as cfl with context %}
+{% extends "base.html" %}{% import "_journal.html" as journal_ %}{% import "_campfire_links.html" as cfl with context %}
 {% block title %}Pledge{% endblock %}
 {% block body %}
 <div class="head"><div><h1>Pledge from {{ pledge.donor }}</h1><div class="sub">{% if split|length > 1 %}Split across {{ split|length }} funds{% else %}{{ pledge.fund }}{% endif %} · made {{ pledge.pledge_date }}</div></div>
@@ -42,16 +42,14 @@
 {% for g in payments %}<tr><td>{{ g.gift_date }}</td><td style="white-space:nowrap"><a href="/gifts/{{ g.id }}/receipt">{{ g.receipt_number }}</a></td><td>{% for f in g.funds %}<div style="white-space:nowrap" title="{{ f.fund }}">{{ f.fund.split(" ")[0] }}{% if g.funds|length > 1 %} <span class="muted">{{ f.amount|money }}</span>{% endif %}</div>{% endfor %}</td><td class="num">{{ g.amount|money }}</td><td>{% if g.transfer_status == 'posted' %}<span class="badge ok">Invested {{ g.invested_on }}</span>{% elif g.method == 'stock' %}<span class="badge">Stock</span>{% else %}<a href="/gifts/{{ g.id }}/receipt#transfer">{{ "Check Campfire" if g.transfer_status else "Move into investments" }}</a>{% endif %}</td></tr>{% endfor %}</table>
 {% elif not to_record %}<p class="muted">No payments yet.</p>{% endif %}</div></div></div>
 </div>
-<div class="panel" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal for Campfire</h2>
+<div class="panel" id="journal" style="margin-top:18px"><div class="head" style="margin:0"><div><h2>Journal entry</h2>
   <p class="muted" style="margin:0">Books the pledge when it is made: the full amount as Pledges Receivable, {% if journal.lines|selectattr("role", "equalto", "pledge_discount")|list %}less the discount for installments due after a year, and the present value as contribution revenue. The discount then unwinds into contributions month by month (<a href="/pledges/unwind">Discount unwind</a>{% if unwound %}, {{ unwound|money }} so far{% endif %}).{% else %}and the same amount as contribution revenue (nothing is due more than a year out, so there is no discount).{% endif %} Campfire's invoices then move each installment from Pledges Receivable to Accounts Receivable, so nothing is counted twice. {% if time_restricted %}A pledge without donor restrictions is time-restricted until paid; each payment is then <a href="/pledges/unwind#release">released</a>. {% endif %}The Endowment Execution ID is <b>{{ journal.execution_id }}</b>.</p></div>
   <div>{% if journal.status == 'posted' %}<span class="badge ok">Posted · JE {{ journal.campfire_je_id }}</span>
   {% elif journal.status == 'posting' %}<span class="badge warn">Posting started; check Campfire before trying again</span>
   {% elif journal_blocked %}<span class="badge">{{ journal_blocked }}</span>
   {% elif connected %}<form method="post" action="/pledges/{{ pledge.id }}/post"><button class="btn" style="white-space:nowrap">Post to Campfire</button></form>
   {% else %}<span class="badge">Connect Campfire to post</span>{% endif %}</div></div>
-  <div class="wide"><table style="margin-top:12px"><tr><th>Fund</th><th>Account</th><th>Restriction</th><th class="num">Debit</th><th class="num">Credit</th></tr>
-  {% for l in journal.lines %}<tr><td>{{ l.fund }}</td><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ line_class.get(l.fund_id, "") }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
-  <tr class="total"><td colspan="3">Total</td><td class="num">{{ journal.total|money }}</td><td class="num">{{ journal.total|money }}</td></tr></table></div>
+  {{ journal_.lines(journal) }}
 </div>
 <div class="panel" style="margin-top:18px"><h2>Campfire invoices</h2>
 {% if can_rename %}<form id="contract-name" method="post" action="/pledges/{{ pledge.id }}/contract-name" style="margin:0 0 14px">

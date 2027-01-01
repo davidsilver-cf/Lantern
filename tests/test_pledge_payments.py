@@ -130,7 +130,7 @@ def test_the_entry_into_the_pools(pledge):
     assert invest(conn, donation, client).status == "posted" and len(posted) == 1  # a second click
     assert "gifts not posted yet" in web.get("/").text and "R-2026" not in web.get("/gifts?posted=no").text
     page = web.get(f"/gifts/{donation}/receipt").text
-    assert "Invested 2026-12-31" in page and "Journal for Campfire" not in page and "INV-0000003" in page
+    assert "Invested 2026-12-31" in page and 'id="journal"' not in page and "INV-0000003" in page
     # the pledge can change for later payments; this one keeps what it was posted with
     restrictions.change_pledge(conn, pid, "permanent", "")
     assert {r for r, in conn.execute("SELECT restriction FROM gift").fetchall()} == {"temporary"}

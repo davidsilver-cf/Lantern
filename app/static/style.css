@@ -312,3 +312,9 @@ button.linkish { background: none; border: 0; padding: 0; color: var(--accent); 
 .wide table.owners td { padding: 8px 3px; }
 .wide table.owners td:first-child { white-space: normal; }
 .wide table.owners td.num { white-space: nowrap; }
+
+/* Journal entry lines, with their Campfire tags under one heading */
+table.jl { margin-top: 12px; }
+table.jl tr.grp th { border-bottom: 0; padding-bottom: 0; }
+table.jl tr.grp th[colspan="4"] { border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+table.jl td.num { white-space: nowrap; }

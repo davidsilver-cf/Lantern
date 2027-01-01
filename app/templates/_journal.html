@@ -1,0 +1,6 @@
+{# A journal entry's lines with the Campfire tags each one carries. Call posting.label_tags() on the entry first. #}
+{% macro tag(line, kind, untagged="") %}{% if line.labels.get(kind) %}{{ line.labels[kind] }}{% elif kind in line.labels %}{{ untagged }} <span class="badge warn">No tag linked</span>{% else %}<span class="muted">—</span>{% endif %}{% endmacro %}
+{% macro lines(entry, total=True) %}<div class="wide"><table class="jl"><thead><tr class="grp"><th></th><th colspan="4">Tags in Campfire</th><th colspan="2"></th></tr>
+<tr><th>Account</th><th>Fund</th><th>Restriction</th><th>Pool</th><th>Activity</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead>
+{% for l in entry.lines %}<tr><td>{{ l.account_number }} {{ l.account_name }}</td><td>{{ tag(l, "fund", l.fund) }}</td><td>{{ tag(l, "restriction") }}</td><td>{{ tag(l, "pool", l.pool) }}</td><td>{{ tag(l, "activity") }}</td><td class="num">{{ l.debit|money if l.debit else "" }}</td><td class="num">{{ l.credit|money if l.credit else "" }}</td></tr>{% endfor %}
+{% if total %}<tr class="total"><td colspan="5">Total</td><td class="num">{{ entry.total|money }}</td><td class="num">{{ entry.total|money }}</td></tr>{% endif %}</table></div>{% endmacro %}
