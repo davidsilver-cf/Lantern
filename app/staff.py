@@ -852,6 +852,8 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None, c
             FROM pledge p LEFT JOIN fund_allocation a ON a.id = p.allocation_id
             WHERE p.donor_id = %s ORDER BY p.pledge_date DESC, p.id DESC
         """, (donor_id,))
+        for p in donor_pledges:
+            p["remaining"] = reports.pledge_position(p["total_amount"], p["paid"])
         campfire = pledge_invoices.for_donor(conn, donor_id, donor["campfire_customer_id"])
         sync = sync_url(conn, donor)
         rf = rollforward_ctx(request, conn, "donor", donor_id, f"/donors/{donor_id}")
@@ -862,7 +864,8 @@ def donor_detail(request: Request, donor_id: int, cf_error: str | None = None, c
     year_chart = charts.bar_columns([y["label"] for y in chart_years], [y["total"] for y in chart_years],
                                     "Given", h=200) if years else None
     return render(request, "donor_detail.html", nav="donors", donor=donor, gifts=reports.donations(gifts),
-                  pledges=donor_pledges, total=total, years=years, year_chart=year_chart, rf=rf,
+                  pledges=donor_pledges, active_pledges=[p for p in donor_pledges if p["status"] == "active"],
+                  total=total, years=years, year_chart=year_chart, rf=rf,
                   cf_error=cf_error, cf_note=cf_note, campfire=campfire, sync=sync, cf_linked=linked[0] if linked else None,
                   allocs=allocs, **cc)
 
