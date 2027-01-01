@@ -452,6 +452,8 @@ CREATE TABLE IF NOT EXISTS campfire_invoice (
     paid_date        DATE,
     synced_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Each line's amount and Campfire tag ids, to compare with the pledge. NULL: not read.
+ALTER TABLE campfire_invoice ADD COLUMN IF NOT EXISTS lines JSONB;
 CREATE TABLE IF NOT EXISTS campfire_invoice_payment (
     id            BIGINT PRIMARY KEY,
     invoice_id    BIGINT NOT NULL,

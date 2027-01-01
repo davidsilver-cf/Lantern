@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% import "_gift.html" as gift with context %}
+{% block title %}Ready to invest{% endblock %}
+{% macro row(w) %}<td style="white-space:nowrap">{{ w.gift_date }}</td><td><a href="/donors/{{ w.donor_id }}">{{ w.donor }}</a>{% if w.pledge_id %}<div class="muted">Pledge payment</div>{% endif %}</td><td style="white-space:nowrap"><a href="/gifts/{{ w.id }}/receipt#transfer">{{ w.receipt_number }}</a></td><td>{{ gift.funds(w) }}</td>{% endmacro %}
+{% block body %}
+<div class="head"><div><h1>Ready to invest</h1><div class="sub">Gifts and pledge payments received and not yet in the pools</div></div></div>
+{% if just %}<div class="callout saved" id="just-posted"><b>Posted {{ just|length }} {{ "entry" if just|length == 1 else "entries" }} to Campfire, {{ just|sum(attribute="amount")|money }}.</b>
+<ul style="margin:8px 0 0">{% for j in just %}<li><a href="/gifts/{{ j.id }}/receipt#transfer">{{ j.donor }}, {{ j.receipt_number }}</a>: {{ j.amount|money }}, invested {{ j.invested_on }}, JE {{ j.campfire_je_id }}</li>{% endfor %}</ul></div>{% endif %}
+{% if problems %}<div class="error" role="alert" style="margin-bottom:18px"><b>{{ "These didn't post:" if started else "Nothing was posted." }}</b>
+<ul style="margin:8px 0 0">{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="panel" id="ready"><h2>Ready</h2>
+{% if ready %}<form method="post" action="/invest" id="invest-form">
+<p class="muted">Tick everything that went to the custodian together. Each gift posts as its own entry, all with the same invested date.</p>
+<div class="wide"><table><tr><th><input type="checkbox" id="tick-all" aria-label="Tick all" hidden></th><th>Received</th><th>Donor</th><th>Receipt</th><th>Funds</th><th>Pools</th><th class="num">Amount</th></tr>
+{% for w in ready %}<tr><td><input type="checkbox" name="donation" value="{{ w.id }}" aria-label="{{ w.donor }}, {{ w.receipt_number }}"{{ ' checked' if w.id in ticked }} data-cents="{{ (w.amount * 100)|int }}" data-pools="{% for p in w.pools %}{{ p.id }}:{{ (p.amount * 100)|int }} {% endfor %}"></td>{{ row(w) }}
+<td>{% for p in w.pools %}<div>{{ p.name }}{% if w.pools|length > 1 %} <span class="muted">{{ p.amount|money }}</span>{% endif %}</div>{% endfor %}{% for d in w.differs %}<div style="color:var(--warn)">{{ d.invoice }}: {{ d.text }}</div>{% endfor %}{% if w.differs %}<a href="/pledges/{{ w.pledge_id }}#schedule">Open the pledge</a>{% endif %}{% for v in w.valued %}<div class="muted">{{ v.name }} is valued through {{ v.period_end }}, so use a later date</div>{% endfor %}</td><td class="num">{{ w.amount|money }}</td></tr>{% endfor %}
+<tr class="total"><td></td><td colspan="5">Total ready ({{ ready|length }})</td><td class="num">{{ ready|sum(attribute="amount")|money }}</td></tr></table></div>
+<div id="ticked" class="muted" role="status" style="margin:14px 0" hidden></div>
+{% if connected %}<div class="actions" style="align-items:end;margin-top:14px"><label>Invested on <input type="date" name="invested_on" value="{{ invested_on }}" required></label> <button class="btn" data-busy="Posting to Campfire…">Post to Campfire</button></div>
+{% else %}<span class="badge">Connect Campfire to post</span>{% endif %}
+</form>{% else %}<p class="muted">Nothing is ready to post.</p>{% endif %}</div>
+{% set names = {} %}{% for w in ready %}{% for p in w.pools %}{% set _ = names.update({p.id: p.name}) %}{% endfor %}{% endfor %}
+<script type="application/json" id="pool-names">{{ names|tojson }}</script>
+{% if not_ready %}<div class="panel" id="not-ready" style="margin-top:18px"><h2>Not ready yet</h2>
+<div class="wide"><table><tr><th>Received</th><th>Donor</th><th>Receipt</th><th>Funds</th><th>What's needed</th><th class="num">Amount</th></tr>
+{% for w in not_ready %}<tr>{{ row(w) }}<td>{{ w.blocked }} <a href="{% if w.pledge_id and 'pledge' in w.blocked %}/pledges/{{ w.pledge_id }}#payments{% elif 'donor' in w.blocked %}/donors/{{ w.donor_id }}{% else %}/gifts/{{ w.id }}/receipt{% endif %}">Open</a></td><td class="num">{{ w.amount|money }}</td></tr>{% endfor %}</table></div></div>{% endif %}
+{% endblock %}
