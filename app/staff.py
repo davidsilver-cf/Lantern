@@ -2156,11 +2156,60 @@ def demo_campfire_run(request: Request, job: str):
     return RedirectResponse(f"/demo/campfire?{query}", status_code=303)
 
 
+def pool_contributions(conn, fund_ids: list[int] | None = None, pool_id: int | None = None) -> list[dict]:
+    """Each gift's money in a pool, on the day it went in, with the valuation that counts it.
+
+    valuation_id is None while it waits for the next valuation. left_out marks a gift recorded
+    after the valuation it falls in was saved: that valuation never saw it.
+
+    In a unitized pool it buys shares that day at the NAV per share of the last valuation before
+    it (Dave, 2027-01-01), so every contribution in a month pays the same price and none moves it.
+    """
+    where, who = ("g.pool_id = %s", pool_id) if pool_id else ("g.fund_id = ANY(%s)", fund_ids or [])
+    out = rows(conn, f"""
+        SELECT g.gift_id, g.entered_on AS date, g.amount AS contributions, d.id AS donor_id, d.name AS donor,
+               f.id AS fund_id, f.number || ' ' || f.name AS fund, p.id AS pool_id, p.name AS pool, p.unitized,
+               v.id AS valuation_id, v.period_end,
+               CASE WHEN p.unitized THEN coalesce(v.unit_value_begin, last.nav, %s) END AS unit_value_begin,
+               coalesce(v.created_at < gi.created_at, FALSE) AS left_out
+        FROM gift_slice g JOIN gift gi ON gi.id = g.gift_id JOIN donor d ON d.id = g.donor_id
+        JOIN fund f ON f.id = g.fund_id JOIN pool p ON p.id = g.pool_id
+        LEFT JOIN LATERAL (SELECT * FROM pool_valuation v WHERE v.pool_id = g.pool_id AND v.period_end >= g.entered_on
+                           ORDER BY v.period_end LIMIT 1) v ON TRUE
+        LEFT JOIN LATERAL (SELECT market_value / nullif(total_units, 0) AS nav FROM pool_valuation x
+                           WHERE x.pool_id = g.pool_id AND x.period_end < g.entered_on
+                           ORDER BY x.period_end DESC LIMIT 1) last ON TRUE
+        WHERE {where} AND g.entered_on IS NOT NULL
+        ORDER BY g.entered_on DESC, f.number, g.gift_id DESC
+    """, (pool_math.INITIAL_NAV, who))
+    for c in out:
+        c["distributions"] = Decimal(0)
+        c["units"] = c["contributions"] / c["unit_value_begin"] \
+            if c["unitized"] and c["unit_value_begin"] and not c["left_out"] else None
+    return out
+
+
+def current_holdings(holdings: list[dict], next_in: list[dict]) -> list[dict]:
+    """Who owns the pool now: the last valuation plus what has been sent since, at that valuation's price."""
+    now = {h["fund_id"]: {"fund_id": h["fund_id"], "fund": h["fund"], "units": h["units"] or Decimal(0),
+                          "closing_balance": h["closing_balance"]} for h in holdings}
+    for c in next_in:
+        row = now.setdefault(c["fund_id"], {"fund_id": c["fund_id"], "fund": c["fund"], "units": Decimal(0),
+                                            "closing_balance": Decimal(0)})
+        row["units"] += c["units"] or Decimal(0)
+        row["closing_balance"] += c["contributions"]
+    total = sum((r["closing_balance"] for r in now.values()), Decimal(0))
+    for r in now.values():
+        r["ownership"] = r["closing_balance"] / total if total else Decimal(0)
+    return sorted(now.values(), key=lambda r: -r["closing_balance"])
+
+
 def transactions(conn, fund_ids: list[int] | None = None, pool_id: int | None = None) -> dict:
     """Donations, contributions to pools and allocations of pool results, for a fund or a pool.
 
-    For a pool, contributions and allocations come from that pool's valuations, and donations are
-    gifts to the funds now in the pool. For a fund, everything is that fund's.
+    A donation is dated by the gift. A contribution is the same money going into a pool, dated by
+    the day it was sent to the custodian (Dave, 2027-01-01), and it keeps that date once a valuation
+    counts it. Withdrawals and allocations come from valuations. For a fund, everything is that fund's.
     """
     fund_ids = fund_ids or []
     if pool_id:
@@ -2189,21 +2238,26 @@ def transactions(conn, fund_ids: list[int] | None = None, pool_id: int | None = 
         JOIN pool p ON p.id = v.pool_id JOIN fund f ON f.id = a.fund_id
         WHERE {where} ORDER BY v.period_end DESC, f.number
     """, params)
-    contributions = [a for a in allocs if a["contributions"] or a["distributions"]]
+    contributions = pool_contributions(conn, fund_ids, pool_id)
+    contributions += [{**a, "date": a["period_end"], "contributions": Decimal(0), "donor": None, "left_out": False,
+                       "units": -(a["distributions"] / a["unit_value_begin"]) if a["unit_value_begin"] else None}
+                      for a in allocs if a["distributions"]]
+    contributions.sort(key=lambda c: (c["date"], c["fund"]), reverse=True)
     ledger = []
     for g in donations:
         ledger.append({"date": g["gift_date"], "kind": "Donation", "fund": g["fund"], "fund_id": g["fund_id"],
                        "detail": f'{g["donor"]} · {METHOD_LABELS[g["method"]].lower()} · receipt {g["receipt_number"]}',
                        "amount": g["amount"]})
     for a in contributions:
-        pool_link = (a["pool_id"], a["valuation_id"])
+        pool_link = (a["pool_id"], a["valuation_id"]) if a["valuation_id"] else None
         if a["contributions"]:
-            detail = f'Into {a["pool"]}' + (f' · {units_fmt(a["units_new"])} shares at ${a["unit_value_begin"]:,.4f}'
-                                              if a["unitized"] and a["units_new"] else "")
-            ledger.append({"date": a["period_end"], "kind": "Contribution", "fund": a["fund"], "fund_id": a["fund_id"],
-                           "detail": detail, "amount": a["contributions"], "valuation": pool_link})
-        if a["distributions"]:
-            ledger.append({"date": a["period_end"], "kind": "Withdrawal", "fund": a["fund"], "fund_id": a["fund_id"],
+            detail = f'{a["donor"]} · into {a["pool"]}' + (
+                f' · {units_fmt(a["units"])} shares at ${a["unit_value_begin"]:,.4f}' if a["units"] else "")
+            ledger.append({"date": a["date"], "kind": "Contribution", "fund": a["fund"], "fund_id": a["fund_id"],
+                           "detail": detail, "amount": a["contributions"], "valuation": pool_link,
+                           "waiting": not a["valuation_id"]})
+        else:
+            ledger.append({"date": a["date"], "kind": "Withdrawal", "fund": a["fund"], "fund_id": a["fund_id"],
                            "detail": f'Out of {a["pool"]} for distributions', "amount": -a["distributions"],
                            "valuation": pool_link})
     for a in allocs:
@@ -2283,6 +2337,8 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
                       WHERE g.fund_id = f.id AND gp.pool_id = %(p)s)
         ORDER BY f.number
     """, {"p": pool_id})
+    tx = transactions(conn, fund_ids=[f["id"] for f in funds_in], pool_id=pool_id)
+    next_in = [c for c in tx["contributions"] if not c["valuation_id"]]
     return render(request, "pool_detail.html", status_code=status_code, nav="pools", pool=pool,
                   history=history, latest=latest, holdings=holdings, funds_in=funds_in, form=form,
                   preview=preview, error=error, names=fund_names(conn), imported=imported,
@@ -2290,7 +2346,10 @@ def pool_page(request: Request, conn, pool_id: int, form: dict, preview=None, er
                   preview_end=parse_date(form["period_end"], "Period end") if preview else None,
                   import_error=import_error, claude_reader=stmt.claude_available(),
                   charts=pool_charts(pool, history, holdings) if history else None,
-                  tx=transactions(conn, fund_ids=[f["id"] for f in funds_in], pool_id=pool_id), tx_scope="pool",
+                  tx=tx, tx_scope="pool",
+                  next_in=next_in,
+                  owners=current_holdings(holdings, next_in),
+                  nav_now=(latest["unit_value"] if latest else None) or pool_math.INITIAL_NAV,
                   accounts=pool_accounts(conn, pool_id), uninvested=allocations.uninvested(conn, pool_id=pool_id),
                   rf=rollforward_ctx(request, conn, "pool", pool, f"/pools/{pool_id}"))
 
