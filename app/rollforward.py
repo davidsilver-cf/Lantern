@@ -237,12 +237,8 @@ def donor_periods(conn, fund_id: int, pool_id: int, unitized: bool) -> dict[int,
         by_val.setdefault(g["valuation_id"], {})[g["donor_id"]] = g
 
     if unitized:
-        bought: dict[int, Decimal] = {}
-        shares_by_period = []
-        for a in lines:
-            for d, g in by_val.get(a["valuation_id"], {}).items():
-                bought[d] = bought.get(d, ZERO) + (g["units"] or ZERO)
-            shares_by_period.append(pool_math.donor_shares(a["closing_balance"], a["gain"], dict(bought)))
+        shares_by_period = [pool_math.donor_shares(a["closing_balance"], a["gain"], held)
+                            for a, held in zip(lines, pool_math.donor_units(lines, gifts))]
     else:
         # In an average-daily-balance pool, donors share each period by ADB, as on the valuation page.
         dated_rows = _rows(conn, """

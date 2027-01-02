@@ -47,5 +47,5 @@ def label_tags(conn, *entries) -> None:
     """).fetchall()}
     for e in entries:
         for line in e.lines:
-            expected = (["fund", "restriction", "activity"] if line.fund_id else []) + (["pool"] if line.pool else [])
+            expected = (["fund", "restriction"] + (["activity"] if e.process != "opening" else []) if line.fund_id else []) + (["pool"] if line.pool else [])
             line.labels = dict.fromkeys(expected) | dict(names[t] for t in line.tags if t in names)

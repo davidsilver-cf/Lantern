@@ -26,6 +26,7 @@ RESTRICTION_TAGS = [
 # Endowment Activity tag group (55683): the tag for each valuation journal type.
 ACTIVITY_TAGS = [
     ("contribution", "Contribution", 1489173),
+    ("distribution", "Distribution", 1489181),
     ("income", "Income", 1489175),
     ("realized_gl", "Realized G/L", 1489176),
     ("unrealized_gl", "Unrealized G/L", 1489177),

@@ -24,9 +24,9 @@
 </tr>{% endfor %}
 </table></div>
 <div class="panel"><h2>Demo data</h2>
-{% if demo.loaded %}<p>{{ demo_pool }} holds demo data: {{ demo.donors }} donors, {{ demo.gifts }} gifts, {{ demo.distributions }} distributions and {{ demo.valuations }} monthly valuations. Demo valuations can't be posted to Campfire.</p>
-<form method="post" action="/demo/clear" style="margin-top:12px"><button class="btn ghost">Clear demo data</button></form>
-{% else %}<p>Fill {{ demo_pool }} with a made-up endowment to try the charts: five funds invested in the Vanguard LifeStrategy 60/40 Fund (VSMGX), with gifts, July spending distributions and a valuation for every month since January 2022 that follows VSMGX's actual monthly returns, plus dividends, capital gains and fees. Nothing is sent to Campfire, and Clear demo data removes only these rows.</p>
+{% if demo.loaded %}<p>{{ demo_pool }} holds demo data: {{ demo.donors }} donors, {{ demo.gifts }} gifts, {{ demo.distributions }} distributions and {{ demo.valuations }} monthly valuations. Your own gifts can share the pool: they buy in at its latest NAV per share, like any other gift.</p>
+<div class="actions" style="margin-top:12px"><a class="btn" href="/demo/campfire">Demo data in Campfire</a><form method="post" action="/demo/clear"><button class="btn ghost">Clear demo data</button></form></div>
+{% else %}<p>Fill {{ demo_pool }} with a made-up endowment to try the charts: five funds invested in the Vanguard LifeStrategy 60/40 Fund (VSMGX), with gifts, July spending distributions and a valuation for every month since January 2022 that follows VSMGX's actual monthly returns, plus dividends, capital gains and fees. It can load beside your own gifts, and stops before the month your first one was invested. Loading sends nothing to Campfire, and Clear demo data removes only these rows.</p>
 <form method="post" action="/demo/load" style="margin-top:12px"><button class="btn">Load demo data</button></form>{% endif %}
 </div>
 {% endblock %}

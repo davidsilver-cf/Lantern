@@ -13,7 +13,7 @@
   <dt>Restriction</dt><dd>{{ DONOR_RESTRICTIONS[donor.restriction] if donor.restriction else "None: each fund's own applies" }}{% if donor.restriction_note %}<div class="muted">{{ donor.restriction_note }}</div>{% endif %}<div class="hint">For new gifts and pledges</div></dd>
   <dt>Campfire customer</dt><dd>{% if donor.campfire_customer_id %}{% if cf_linked %}{{ cf_linked.name }} {% endif %}<span class="badge ok">#{{ donor.campfire_customer_id }}</span>
       <form method="post" action="/donors/{{ donor.id }}/customer" class="inline"><input type="hidden" name="action" value="unlink"><button class="linkish">Unlink</button></form>
-    {% elif donor.demo %}<span class="badge">Sample donor, never sent to Campfire</span> <span class="hint">To make a Campfire customer, <a href="/donors/new">add a real donor</a>.</span>
+    {% elif donor.demo %}<span class="badge">Sample donor</span> <span class="hint">To make a Campfire customer, <a href="/donors/new">add a real donor</a>.</span>
     {% elif cf_connected %}<span class="badge warn">Not linked</span>
       <form method="post" action="/donors/{{ donor.id }}/customer" class="cust-link">
         <select name="customer" aria-label="Existing Campfire customer">{{ cf.options("", allow_new=False, allow_none=False) }}</select>

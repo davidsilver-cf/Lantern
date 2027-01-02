@@ -323,7 +323,7 @@ CREATE TABLE IF NOT EXISTS distribution_pool (
 );
 
 -- Demo data (Dave, 2026-12-19): rows made by "Load demo data" are marked so
--- "Clear demo data" removes only them. Demo rows never post to Campfire.
+-- "Clear demo data" removes only them. Demo months from 2024 post only from Demo data in Campfire (2027-01-01).
 ALTER TABLE donor ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE gift ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE distribution ADD COLUMN IF NOT EXISTS demo BOOLEAN NOT NULL DEFAULT FALSE;

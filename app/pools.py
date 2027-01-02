@@ -333,6 +333,27 @@ def donor_shares(fund_value: Decimal, gain: Decimal, gifts_by_donor: dict[int, D
     return {d: tuple(v) for d, v in out.items()}
 
 
+def donor_units(lines: list[dict], gifts: list[dict]) -> list[dict[int, Decimal]]:
+    """The shares each donor's gifts hold in a unitized pool, after each of a fund's valuations in turn.
+
+    A gift buys shares at its period's beginning NAV, and a distribution takes shares from everyone
+    holding them then, in proportion. So a gift never pays for spending from before it came in.
+    lines: the fund's pool_allocation rows, oldest first, with valuation_id and unit_value_begin.
+    gifts: donor_id, valuation_id (the one they bought in at) and units.
+    """
+    held: dict[int, Decimal] = {}
+    out = []
+    for a in lines:
+        for g in gifts:
+            if g["valuation_id"] == a["valuation_id"]:
+                held[g["donor_id"]] = held.get(g["donor_id"], ZERO) + (g["units"] or ZERO)
+        if a["distributions"] and a["unit_value_begin"]:
+            before = a["units"] + a["distributions"] / a["unit_value_begin"]
+            held = {d: u * a["units"] / before for d, u in held.items()} if before > 0 else held
+        out.append(dict(held))
+    return out
+
+
 @dataclass(frozen=True)
 class FundPeriod:
     """One fund's line in one valuation, plus the gifts each donor made in that period."""

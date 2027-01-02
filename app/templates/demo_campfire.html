@@ -1,0 +1,32 @@
+{% extends "base.html" %}{% import "_journal.html" as journal_ %}
+{% block title %}Demo data in Campfire{% endblock %}
+{% block body %}
+{% set done = s.total and s.posted == s.total %}
+<div class="head"><div><h1>Demo data in Campfire</h1><div class="sub">{{ demo_pool }}'s opening balance at December 31, 2023, then each month's gifts by donor, results, fees and spending by fund</div></div>
+  <div class="actions"><a class="btn ghost" href="/pools">Back to pools</a></div></div>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if going and not error %}<div class="callout">{{ "Posting to" if going == "post" else "Removing from" }} Campfire: {{ s.posted }} of {{ s.total }} entries are there now. Keep this page open.</div>
+{% elif finished == "post" %}<div class="callout saved">All {{ s.total }} entries are in Campfire.</div>
+{% elif finished == "remove" %}<div class="callout saved">The demo entries and dummy customers are out of Campfire. Lantern still has the demo data.</div>{% endif %}
+{% if not found %}<div class="panel"><p>No demo data is loaded. Load it at the bottom of the <a href="/pools">Pools</a> page first.</p></div>
+{% else %}
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat"><div class="label">Entries in Campfire</div><div class="value">{{ s.posted }} of {{ s.total }}</div><div class="note">{{ found[0].period_end }} to {{ found[-1].period_end }}</div></div>
+  <div class="stat"><div class="label">Investments these entries add up to</div><div class="value">{{ s.balance|money }}</div><div class="note">at {{ found[-1].period_end }}</div></div>
+  <div class="stat"><div class="label">{{ demo_pool }} in Lantern</div><div class="value">{{ found[-1].market_value|money }}</div><div class="note">{% if s.balance == found[-1].market_value %}Matches the entries{% else %}{{ (found[-1].market_value - s.balance)|signed }} different{% endif %}</div></div>
+</div>
+<div class="panel"><h2>{{ "Posted" if done else "Post" }}</h2>
+<p>The opening balance goes to each fund's net assets. Each gift gets its own entry, straight into investments on its gift date, under its donor's customer. July's spending is one Distribution entry by fund. Posting first creates a dummy customer for each of the {{ donors.n }} demo donors, named like "Samuel Kim (Demo)" ({{ donors.linked }} there now). Every memo starts with "Demo:".</p>
+<div class="actions" style="margin-top:12px">
+{% if not connected %}<span class="badge">Connect Campfire to post</span>{% else %}
+{% if not done %}<form method="post" action="/demo/campfire/post"{% if going == "post" and not error %} data-auto{% endif %}><button class="btn">{{ "Continue posting to Campfire" if s.sent else "Post %d entries to Campfire"|format(s.total) }}</button></form>{% endif %}
+{% if s.sent or donors.linked %}<form method="post" action="/demo/campfire/remove"{% if going == "remove" and not error %} data-auto{% endif %}><button class="btn ghost" data-busy="Removing from Campfire…">{{ "Continue removing" if going == "remove" else "Remove from Campfire" }}</button></form>{% endif %}{% endif %}
+</div></div>
+<div class="panel"><h2>Entries by month</h2><div class="wide"><table>
+<tr><th>Month end</th><th class="num">Contributions</th><th class="num">Distributions</th><th class="num">Income</th><th class="num">Realized</th><th class="num">Unrealized</th><th class="num">Fees</th><th class="num">Investments after</th><th class="num">In Campfire</th></tr>
+{% for v in found %}<tr><td><a href="/pools/{{ v.pool_id }}/valuations/{{ v.id }}#journals">{{ v.period_end }}</a></td>
+{% if v.opening %}<td colspan="6" class="muted">Opening balance</td>{% else %}<td class="num">{{ v.contributions|money }}</td><td class="num">{{ v.distributions|money }}</td><td class="num">{{ v.income|signed }}</td><td class="num">{{ v.realized_gl|signed }}</td><td class="num">{{ v.unrealized_gl|signed }}</td><td class="num">{{ (v.management_fee + v.other_fees)|money }}</td>{% endif %}
+<td class="num">{{ v.market_value|money }}</td><td class="num">{{ v.posted }} of {{ v.entries|length }}</td></tr>{% endfor %}
+</table></div></div>
+{% endif %}
+{% endblock %}

@@ -28,6 +28,7 @@ from . import customers as cust
 from . import fund_allocations, gift_journals
 from . import pledge_contracts, pledge_differences, pledge_edit, pledge_invoices, pledge_journals, pledge_payments, pledge_rates, pledge_split
 from . import demo as demo_data
+from . import demo_campfire
 from . import pools as pool_math
 from . import spending
 from . import statements as stmt
@@ -2119,6 +2120,42 @@ def demo_clear(request: Request):
     return RedirectResponse("/pools?demo=cleared", status_code=303)
 
 
+@staff.get("/demo/campfire", response_class=HTMLResponse)
+def demo_campfire_page(request: Request, going: str = "", finished: str = "", cf_error: str = ""):
+    with db(request) as conn:
+        found = demo_campfire.months(conn)
+        donors = rows(conn, "SELECT count(*) AS n, count(campfire_customer_id) AS linked FROM donor WHERE demo")[0]
+        connected = None not in connected_tenant_entity(conn)
+    return render(request, "demo_campfire.html", nav="pools", found=found, donors=donors, s=demo_campfire.summary(found),
+                  connected=connected, going=going, finished=finished, error=cf_error, demo_pool=demo_data.POOL_NAME)
+
+
+@staff.post("/demo/campfire/{job}")
+def demo_campfire_run(request: Request, job: str):
+    """Post the demo entries, or take them out. Works for a while, then the page asks for the next part."""
+    from .main import campfire_client  # main imports this module
+    from . import oauth
+
+    if job not in ("post", "remove"):
+        raise HTTPException(status_code=404)
+    with db(request) as conn:
+        tenant, entity = connected_tenant_entity(conn)
+        if tenant is None or entity is None:
+            return RedirectResponse(f"/demo/campfire?cf_error={quote('Connect a Campfire workspace first.')}", status_code=303)
+        client = campfire_client(tenant)
+        try:
+            if job == "post":
+                problem, more = demo_campfire.post(conn, client, coa.fetch_all(client), tenant, entity)
+            else:
+                problem, more = demo_campfire.remove(conn, client)
+        except (journals.JournalError, cust.CustomerError, coa.CoaError, oauth.OAuthError) as exc:
+            problem, more = str(exc), True
+        except httpx.TransportError:  # while reading; nothing was being posted
+            problem, more = "Lantern couldn't reach Campfire. Try again.", True
+    query = f"{'going' if more else 'finished'}={job}" + (f"&cf_error={quote(problem)}" if problem else "")
+    return RedirectResponse(f"/demo/campfire?{query}", status_code=303)
+
+
 def pool_contributions(conn, fund_ids: list[int] | None = None, pool_id: int | None = None) -> list[dict]:
     """Each gift's money in a pool, on the day it went in, with the valuation that counts it.
 
@@ -2669,13 +2706,14 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
         if pool["unitized"]:
             # Each gift bought shares at the beginning NAV of the period it entered the pool.
             gifts = rows(conn, """
-                SELECT g.fund_id, g.donor_id, d.name AS donor, sum(g.amount / v.unit_value_begin) AS weight
+                SELECT g.fund_id, g.donor_id, d.name AS donor, v.id AS valuation_id,
+                       sum(g.amount / v.unit_value_begin) AS units
                 FROM gift_slice g JOIN donor d ON d.id = g.donor_id
-                JOIN LATERAL (SELECT unit_value_begin FROM pool_valuation v
+                JOIN LATERAL (SELECT id, unit_value_begin FROM pool_valuation v
                               WHERE v.pool_id = %s AND v.period_end >= g.entered_on
                               ORDER BY v.period_end LIMIT 1) v ON TRUE
                 WHERE g.pool_id = %s AND g.entered_on <= %s AND g.fund_id = ANY(%s)
-                GROUP BY g.fund_id, g.donor_id, d.name
+                GROUP BY g.fund_id, g.donor_id, d.name, v.id
             """, (pool_id, pool_id, val["period_end"], fund_ids))
         else:
             # Each gift belongs to the first valuation on or after the day it was invested.
@@ -2689,19 +2727,20 @@ def pool_valuation_detail(request: Request, pool_id: int, vid: int, posted: bool
                 WHERE g.pool_id = %s AND g.entered_on <= %s AND g.fund_id = ANY(%s)
                 GROUP BY g.fund_id, g.donor_id, d.name, v.id, g.entered_on
             """, (pool_id, pool_id, val["period_end"], fund_ids))
-            history = rows(conn, """
-                SELECT a.*, v.id AS valuation_id, v.period_start, v.period_end, v.share_method AS method
-                FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
-                WHERE v.pool_id = %s AND v.period_end <= %s ORDER BY v.period_end
-            """, (pool_id, val["period_end"]))
+        history = rows(conn, """
+            SELECT a.*, v.id AS valuation_id, v.period_start, v.period_end, v.share_method AS method, v.unit_value_begin
+            FROM pool_allocation a JOIN pool_valuation v ON v.id = a.valuation_id
+            WHERE v.pool_id = %s AND v.period_end <= %s ORDER BY v.period_end
+        """, (pool_id, val["period_end"]))
     donor_rows = []
     total_units = val["total_units"] or Decimal(0)
     for a in allocs:
         names = {g["donor_id"]: g["donor"] for g in gifts if g["fund_id"] == a["fund_id"]}
         if pool["unitized"]:
-            # Percent of shares owned: a donor holds the fund's shares in proportion to the shares their gifts bought.
-            bought = {g["donor_id"]: g["weight"] for g in gifts if g["fund_id"] == a["fund_id"]}
-            shares = pool_math.donor_shares(a["closing_balance"], a["gain"], bought)
+            # Percent of shares owned: a donor holds what their gifts bought, less their part of the spending since.
+            held = pool_math.donor_units([h for h in history if h["fund_id"] == a["fund_id"]],
+                                         [g for g in gifts if g["fund_id"] == a["fund_id"]])
+            shares = pool_math.donor_shares(a["closing_balance"], a["gain"], held[-1])
         else:
             # Percent ownership of the fund, rolled forward valuation by valuation. In a pool that
             # shares by average daily balance, donors share each period's result the same way.
@@ -2756,7 +2795,9 @@ def pool_valuation_post(request: Request, pool_id: int, vid: int):
     with db(request) as conn:
         val = one(conn, "SELECT id, demo FROM pool_valuation WHERE id = %s AND pool_id = %s", (vid, pool_id))
         if val["demo"]:
-            return pool_valuation_detail(request, pool_id, vid, post_error="Demo data never posts to Campfire.")
+            return pool_valuation_detail(request, pool_id, vid, post_error="Demo months post together: Pools, then Demo data in Campfire.")
+        if why := demo_campfire.waiting(conn, pool_id):
+            return pool_valuation_detail(request, pool_id, vid, post_error=why)
         found = rows(conn, "SELECT tenant_id FROM campfire_connection WHERE revoked_at IS NULL "
                            "ORDER BY connected_at DESC LIMIT 1")
         setting = rows(conn, "SELECT value FROM app_setting WHERE key = 'campfire_entity_id'")
